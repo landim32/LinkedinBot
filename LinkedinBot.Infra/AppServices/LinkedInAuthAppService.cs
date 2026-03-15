@@ -60,8 +60,18 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         var emailInput = page.Locator("#username");
         var passwordInput = page.Locator("#password");
 
-        await emailInput.WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
-        await emailInput.FillAsync(_settings.Email);
+        var isEmailVisible = await emailInput.IsVisibleAsync();
+
+        if (isEmailVisible)
+        {
+            await emailInput.FillAsync(_settings.Email);
+        }
+        else
+        {
+            _logger.LogInformation("Email already pre-filled, skipping username input.");
+        }
+
+        await passwordInput.WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
         await passwordInput.FillAsync(_settings.Password);
 
         _logger.LogInformation("Credentials entered. Clicking sign in...");
