@@ -2,20 +2,23 @@ namespace LinkedinBot.Infra.Constants;
 
 public static class Selectors
 {
-    // Job search results
-    public const string JobCardContainer = ".job-card-container--clickable";
-    public const string JobCardList = ".jobs-search-results-list";
-    public const string ScaffoldLayoutList = ".scaffold-layout__list";
+    // Job search results (new LinkedIn UI at /jobs/search-results/, hashed CSS classes,
+    // so selectors rely on componentkey / aria-label / data-testid attributes)
+    public const string JobCardContainer = "div[role='button'][componentkey^='job-card-component-ref-']";
+    public const string JobCardComponentKeyPrefix = "job-card-component-ref-";
+    public const string JobCardDismissButton = "button[aria-label^='Fechar vaga de']";
 
-    // Job detail panel
-    public const string JobTitle = ".job-details-jobs-unified-top-card__job-title";
-    public const string CompanyName = ".job-details-jobs-unified-top-card__company-name";
-    public const string JobDescription = "#job-details";
-    public const string JobLocation = ".job-details-jobs-unified-top-card__primary-description-container";
+    // Job detail panel (right side of search results)
+    public const string JobDetailsPanel = "[data-sdui-screen*='SemanticJobDetails']";
+    public const string JobTitleLink = "a[href*='/jobs/view/']";
+    public const string CompanyLink = "a[aria-label^='Empresa ']";
+    public const string JobDescription = "[data-testid='expandable-text-box']";
+    public const string AlreadyAppliedText = "Candidatura enviada";
 
     // Easy Apply
-    public const string EasyApplyButton = ".jobs-apply-button";
-    public const string ModalDialog = "[role='dialog']";
+    public const string EasyApplyButton = "button[aria-label^='Usar a candidatura simplificada'], .jobs-apply-button";
+    // Modern LinkedIn renders Easy Apply as a native <dialog open> (no role attribute); legacy used role='dialog'
+    public const string ModalDialog = "dialog[open]:visible, [role='dialog']:visible";
     public const string ModalContent = ".artdeco-modal__content";
 
     // Form elements inside modal
@@ -26,24 +29,23 @@ public static class Selectors
     public const string FormLabel = "label";
     public const string FormError = ".artdeco-inline-feedback--error";
 
-    // Job dismiss (X button on job detail panel)
-    public const string JobDismissButton = "button[aria-label='Dispensar']";
+    // Job dismiss (X button on the job card / old detail panel)
+    public const string JobDismissButton = "button[aria-label^='Fechar vaga de'], button[aria-label='Dispensar']";
 
-    // Already applied indicator
-    public const string AlreadyApplied = ".jobs-apply-button--applied";
-
-    // Pagination
-    public const string PaginationList = ".artdeco-pagination__pages";
-    public const string PaginationButton = ".artdeco-pagination__indicator";
+    // Pagination ("Página N" buttons)
+    public const string PaginationPageButtonFormat = "button[aria-label='Página {0}']";
 
     // Safety reminder dialog
     public const string SafetyReminderContinueButtonText = "Continuar candidatura";
 
     // Buttons (pt-BR text)
     public const string NextButtonText = "Avançar";
-    public const string ReviewButtonText = "Revisar";
+    // LinkedIn alternates between "Revisar" and "Avaliar" for the review button
+    public static readonly string[] ReviewButtonTexts = ["Revisar", "Avaliar"];
     public const string SubmitButtonText = "Enviar candidatura";
     public const string DismissButtonText = "Dispensar";
+    public const string CloseButtonText = "Fechar";
+    public const string UploadResumeButtonText = "Carregar currículo";
     public const string DiscardButtonText = "Descartar";
     public const string AllFiltersButtonText = "Todos os filtros";
     public const string ShowResultsButtonText = "Mostrar";
