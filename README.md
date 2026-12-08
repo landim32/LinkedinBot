@@ -577,6 +577,150 @@ environment:
 
 ---
 
+## 🌐 SaaS API (in development)
+
+`LinkedinBot.Api` is the base of a SaaS version, added **alongside** the bot — the Console and Worker modes above keep working exactly as before. It uses its own multi-tenant database (Postgres schema `saas`), ASP.NET Core Identity and JWT.
+
+### Configuration
+
+```bash
+cp LinkedinBot.Api/appsettings.example.json LinkedinBot.Api/appsettings.json
+```
+
+- `SaasDatabase:ConnectionString` — Postgres for the SaaS (can be the same server/database as the Worker: everything goes in the `saas` schema).
+- `Jwt:SigningKey` — random secret of at least 32 bytes. The API refuses to start with a missing, short or example key.
+- `Email` — SMTP for confirmation/reset e-mails. Without `Email:SmtpHost` they are only logged (body at `Debug` level), fine for local development.
+- `WebApp:BaseUrl` — web panel URL used in e-mail links.
+
+### Run
+
+```bash
+dotnet run --project LinkedinBot.Api            # local
+docker compose --profile api up --build         # Docker (port 8080)
+```
+
+Swagger UI at `/swagger` (always in Development; elsewhere with `Swagger:Enabled=true`), health check at `/health`.
+
+### Authentication endpoints
+
+| Endpoint | Auth | Description |
+|----------|------|-------------|
+| `POST /api/auth/register` | anonymous | Create account (`email`, `password`, `name`) and send confirmation e-mail |
+| `POST /api/auth/confirm-email` | anonymous | Confirm e-mail (`userId`, `token` from the link) |
+| `POST /api/auth/resend-confirmation` | anonymous | Send a new confirmation link |
+| `POST /api/auth/login` | anonymous | Returns access + refresh token. `client`: `web` (default) or `extension` |
+| `POST /api/auth/refresh` | anonymous | Exchange a refresh token for a new pair (rotation) |
+| `POST /api/auth/logout` | anonymous | Revoke a refresh token |
+| `POST /api/auth/forgot-password` | anonymous | Send password reset link |
+| `POST /api/auth/reset-password` | anonymous | Set a new password (`email`, `token`, `newPassword`); ends all sessions |
+| `POST /api/auth/extension-token` | web token | Issue a token pair for the browser extension |
+| `GET /api/auth/me` | web or extension token | Current user |
+
+Access tokens last 15 minutes; refresh tokens 14 days (web) or 30 days (extension). Extension tokens are only accepted by endpoints explicitly opened to the extension. Login is locked for 15 minutes after 5 wrong passwords, and `/api/auth/*` is limited to 10 requests per minute per IP.
+
+### Search preferences
+
+In the SaaS each user configures their own job searches (up to 10) instead of the `JobSearch` section of `appsettings.json` — the API's `appsettings.json` only holds global settings (OpenAI, database, JWT, e-mail). The local bot keeps reading `JobSearch` as before.
+
+| Endpoint | Description |
+|----------|-------------|
+| `GET /api/search-preferences` | List the user's searches |
+| `GET /api/search-preferences/{id}` | Get one search |
+| `POST /api/search-preferences` | Create a search |
+| `PUT /api/search-preferences/{id}` | Replace a search |
+| `DELETE /api/search-preferences/{id}` | Delete a search |
+
+All require a web panel token. Fields (omitted optional fields get the same defaults as the local bot):
+
+| Field | Default | Rules |
+|-------|---------|-------|
+| `name`, `keywords` | — | Required (up to 100 / 200 characters) |
+| `geoId` | `106057199` (Brazil) | LinkedIn location id, digits only |
+| `distance` | `25` | 0, 5, 10, 25, 50 or 100 |
+| `experienceLevel` | `4` | Comma separated 1–6 (1 internship … 6 executive) |
+| `remoteFilter` | `2` | Comma separated 1–3 (1 on-site, 2 remote, 3 hybrid) |
+| `salaryExpectation` | `15000` | 0 – 10,000,000 |
+| `searchIntervalMinutes` | `5` | 5 – 1440 |
+| `compatibilityThreshold` | `0.6` | 0 – 1 (minimum AI confidence to apply) |
+| `enabled` | `true` | |
+
+### Resume
+
+In the SaaS each user uploads their resume as a PDF instead of keeping `resume.md` next to the bot (the local bot keeps using `resume.md`).
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/resume` | Upload the PDF (`multipart/form-data`, field `file`, up to 5 MB). Replaces the previous one |
+| `GET /api/resume` | Resume info + Markdown |
+| `PUT /api/resume/markdown` | Save the user's edits to the Markdown (`{ "markdown": "..." }`) |
+| `POST /api/resume/markdown/regenerate` | Convert again with the AI (discards edits) |
+| `GET /api/resume/file` | Download the PDF |
+| `DELETE /api/resume` | Remove resume and PDF |
+
+On upload the API checks it is really a PDF, extracts the text (PdfPig) and asks the OpenAI model (`OpenAI` section) to turn it into Markdown in the same structure as `resume.example.md`. If the AI is unavailable the upload still succeeds with the plain text, which the user can edit or regenerate later. Scanned PDFs (no text) are rejected. Uploads/regenerations are limited to 5 per 10 minutes per user (`ResumeUpload:RateLimitPer10Minutes`).
+
+### LinkedIn session
+
+The cloud bot needs each user's LinkedIn session. The preferred way stores **no password**: the browser extension (or the panel) sends the Playwright storage state with the user's LinkedIn cookies. Storing e-mail/password is optional.
+
+| Endpoint | Auth | Description |
+|----------|------|-------------|
+| `GET /api/linkedin-session` | web or extension | Status (has session, cookie expiry, has credentials, masked e-mail) — never secrets |
+| `PUT /api/linkedin-session/storage-state` | web or extension | Playwright storage state `{ "cookies": [...], "origins": [...] }`. Only LinkedIn cookies/origins are kept; the `li_at` login cookie is required |
+| `PUT /api/linkedin-session/credentials` | web | Optional `{ "email", "password" }` |
+| `DELETE /api/linkedin-session/credentials` | web | Remove only e-mail/password |
+| `DELETE /api/linkedin-session` | web or extension | Disconnect: remove everything |
+
+Everything is encrypted with ASP.NET Core Data Protection, bound to the user (a value copied to another account cannot be decrypted); the password is never returned by the API nor written to logs. Keys rotate every `DataProtection:KeyLifetimeDays` (default 90); data encrypted with an older key is re-encrypted with the current one when read.
+
+The Data Protection keys live in the SaaS database, so they are themselves encrypted with a certificate (`DataProtection:CertificatePath` / `CertificatePassword`). **Outside Development the API refuses to start without it.** To create one:
+
+```bash
+mkdir -p LinkedinBot.Api/secrets && cd LinkedinBot.Api/secrets
+openssl req -x509 -newkey rsa:3072 -sha256 -days 1825 -nodes -subj "/CN=LinkedinBot DataProtection" -keyout dp.key -out dp.crt
+openssl pkcs12 -export -inkey dp.key -in dp.crt -out dataprotection.pfx   # choose a password
+rm dp.key dp.crt
+```
+
+Put the password in `DataProtection:CertificatePassword` (in `LinkedinBot.Api/appsettings.json`). Docker Compose mounts `LinkedinBot.Api/secrets` read-only. `secrets/` and `*.pfx` are ignored by git and Docker builds. Keep a backup of the certificate: without it the stored sessions cannot be decrypted (users would need to reconnect).
+
+PDFs are stored per user under `FileStorage:LocalPath` (Docker volume `api-data`); the storage is behind `IFileStorageAppService`, so S3/Azure Blob can replace the local disk later. Uploaded files are ignored by git and Docker builds (`**/data/files/`).
+
+### Cloud bot queue (`LinkedinBot.CloudWorker`)
+
+The cloud bot runs each user's searches as **Hangfire** jobs (storage: the SaaS Postgres, schema `hangfire`). The local Worker (`LinkedinBot.Worker`) is not changed.
+
+- A recurring **dispatcher** (every minute) queues one run for each enabled search whose `NextRunAt` is due, then sets `NextRunAt = now + SearchIntervalMinutes`. It only picks users who are not paused, have no active run (**one run per user at a time**), and have both a resume and a LinkedIn session.
+- Each run is a `bot_runs` row: `Queued → Running → Succeeded | Skipped`. On failure it becomes `Retrying` and is retried after `BotQueue:RetryDelaysSeconds`. After `BotQueue:MaxAttempts` it becomes `DeadLetter` and stays in Hangfire's *Failed* list for inspection.
+- `BotQueue:WorkerCount` sets how many runs one instance executes in parallel. You can run more instances: the dispatcher runs once at a time and a lock per user prevents two runs of the same user.
+- **Each run** does the local Worker's cycle for one user's search: search, AI compatibility analysis (with the user's resume from the panel and the search's `CompatibilityThreshold`), Easy Apply, and job history. It reuses the local bot's LinkedIn services unchanged. Easy Apply forms the bot cannot fill are skipped (`ManualPendente` comes in issue #12).
+- **Browser isolation:** each instance runs one Chromium. Every run gets a **new browser context** with the user's LinkedIn storage state; contexts share no cookies, storage or cache. Refreshed cookies are saved back (encrypted) after the run. If the session is not logged in, the bot tries the stored credentials (if any); otherwise the run is `Skipped` ("reconnect LinkedIn").
+- **Memory / stuck browsers:** `CloudBrowser:MaxConcurrentContexts` caps open contexts per instance (keep it equal to `BotQueue:WorkerCount`). Every Playwright action has a `CloudBrowser:ActionTimeoutSeconds` timeout. On run timeout or shutdown the context is closed, which aborts any hung call. A watchdog force-closes contexts open longer than `CloudBrowser:MaxContextMinutes`, and a crashed Chromium is relaunched on the next run.
+- **Scaling:** `docker compose --profile api up --scale cloudworker=3`.
+- **Job status:** every job found goes through `Found → Analyzed → Incompatible | AutoApply | ManualPending → Applied | Failed`. Each change is recorded with its reason, AI score and date. Jobs left half-way (e.g. the per-run application limit was reached) continue in the next run.
+- **Jobs API** (web panel or extension token):
+  - `GET /api/jobs?status=ManualPending,AutoApply&searchPreferenceId=…&page=1&pageSize=20` — the user's jobs, most recently updated first (`pageSize` max 100).
+  - `GET /api/jobs/{id}` — one job with description, matching skills, missing requirements and every status transition.
+- **Privacy:** the AI prompts are generic (no technology filter, no personal data). The local bot's apply service logs form answers at Information level, so the CloudWorker example config raises that logger to `Warning`.
+
+```bash
+cp LinkedinBot.CloudWorker/appsettings.example.json LinkedinBot.CloudWorker/appsettings.json
+dotnet run --project LinkedinBot.CloudWorker      # local (needs the SaaS Postgres, the API's migrations and Playwright's Chromium)
+docker compose --profile api up --build           # Docker: starts it together with the API
+```
+
+It needs the **same** Data Protection certificate and password as the API (it reads the users' LinkedIn sessions).
+
+Panel endpoints (web panel token):
+
+| Method | Route | Description |
+|---|---|---|
+| `GET` | `/api/bot` | `paused`, next run of each search, last 20 runs (status, attempts, error) |
+| `POST` | `/api/bot/pause` | Stops new runs; queued runs and retries are skipped. A run in progress finishes |
+| `POST` | `/api/bot/resume` | Resumes |
+
+---
+
 ## 🔄 How It Works
 
 ### Application Flow

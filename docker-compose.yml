@@ -39,6 +39,66 @@ services:
       - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
       - JobSearch__InteractivePrompt=false
 
+  api:
+    build:
+      context: .
+      args:
+        PROJECT: LinkedinBot.Api
+    container_name: linkedinbot-api
+    restart: unless-stopped
+    # SaaS API: opt-in, so "docker compose up" keeps starting only Postgres + Worker.
+    profiles:
+      - api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./LinkedinBot.Api/appsettings.json:/app/appsettings.json:ro
+      - api-logs:/app/logs
+      - api-data:/app/data
+      # Data Protection certificate (encrypts the keys that protect users' LinkedIn sessions)
+      - ./LinkedinBot.Api/secrets:/app/secrets:ro
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - Swagger__Enabled=true
+      - FileStorage__LocalPath=/app/data/files
+      - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
+      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - DataConnection__Provider=postgres
+      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+
+  # SaaS cloud bot: Hangfire jobs per user (issue 9). Starts with the API ("--profile api"); the API applies
+  # the SaaS migrations, Hangfire creates its own "hangfire" schema. Same Data Protection certificate as the API.
+  # Scale horizontally with "docker compose --profile api up --scale cloudworker=3" (no container_name on
+  # purpose): Hangfire spreads the runs, the dispatcher runs once at a time and a lock per user prevents
+  # two runs of the same user. Each instance runs one Chromium with up to CloudBrowser:MaxConcurrentContexts contexts.
+  cloudworker:
+    build:
+      context: .
+      args:
+        PROJECT: LinkedinBot.CloudWorker
+    restart: unless-stopped
+    # Chromium needs more shared memory than Docker's 64 MB default.
+    shm_size: "1gb"
+    profiles:
+      - api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    volumes:
+      - ./LinkedinBot.CloudWorker/appsettings.json:/app/appsettings.json:ro
+      - cloudworker-logs:/app/logs
+      - ./LinkedinBot.Api/secrets:/app/secrets:ro
+    environment:
+      - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
+      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - DataConnection__Provider=postgres
+      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+
   # Console service (for local development with interactive prompt)
   linkedinbot:
     build:
@@ -66,3 +126,6 @@ volumes:
   worker-logs:
   console-userdata:
   console-logs:
+  api-logs:
+  api-data:
+  cloudworker-logs:

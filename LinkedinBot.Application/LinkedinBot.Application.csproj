@@ -20,8 +20,10 @@
     <ProjectReference Include="..\LinkedinBot.Infra.Json\LinkedinBot.Infra.Json.csproj" />
     <ProjectReference Include="..\LinkedinBot.Infra.Postgres\LinkedinBot.Infra.Postgres.csproj" />
     <ProjectReference Include="..\LinkedinBot.Infra.Sqlite\LinkedinBot.Infra.Sqlite.csproj" />
+    <ProjectReference Include="..\LinkedinBot.Infra.Saas\LinkedinBot.Infra.Saas.csproj" />
     <ProjectReference Include="..\LinkedinBot.Infra.Interfaces\LinkedinBot.Infra.Interfaces.csproj" />
     <ProjectReference Include="..\LinkedinBot.Domain\LinkedinBot.Domain.csproj" />
+    <ProjectReference Include="..\LinkedinBot.Domain.Saas\LinkedinBot.Domain.Saas.csproj" />
     <ProjectReference Include="..\LinkedinBot.DTO\LinkedinBot.DTO.csproj" />
   </ItemGroup>
 

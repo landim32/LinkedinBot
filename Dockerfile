@@ -7,11 +7,18 @@ WORKDIR /src
 COPY LinkedinBot.sln .
 COPY LinkedinBot.DTO/LinkedinBot.DTO.csproj LinkedinBot.DTO/
 COPY LinkedinBot.Domain/LinkedinBot.Domain.csproj LinkedinBot.Domain/
+COPY LinkedinBot.Domain.Saas/LinkedinBot.Domain.Saas.csproj LinkedinBot.Domain.Saas/
 COPY LinkedinBot.Infra.Interfaces/LinkedinBot.Infra.Interfaces.csproj LinkedinBot.Infra.Interfaces/
 COPY LinkedinBot.Infra/LinkedinBot.Infra.csproj LinkedinBot.Infra/
+COPY LinkedinBot.Infra.Json/LinkedinBot.Infra.Json.csproj LinkedinBot.Infra.Json/
+COPY LinkedinBot.Infra.Postgres/LinkedinBot.Infra.Postgres.csproj LinkedinBot.Infra.Postgres/
+COPY LinkedinBot.Infra.Sqlite/LinkedinBot.Infra.Sqlite.csproj LinkedinBot.Infra.Sqlite/
+COPY LinkedinBot.Infra.Saas/LinkedinBot.Infra.Saas.csproj LinkedinBot.Infra.Saas/
 COPY LinkedinBot.Application/LinkedinBot.Application.csproj LinkedinBot.Application/
 COPY LinkedinBot.Console/LinkedinBot.Console.csproj LinkedinBot.Console/
 COPY LinkedinBot.Worker/LinkedinBot.Worker.csproj LinkedinBot.Worker/
+COPY LinkedinBot.Api/LinkedinBot.Api.csproj LinkedinBot.Api/
+COPY LinkedinBot.CloudWorker/LinkedinBot.CloudWorker.csproj LinkedinBot.CloudWorker/
 
 RUN dotnet restore
 
@@ -27,10 +34,10 @@ RUN echo "#!/bin/sh\nexec dotnet /app/${PROJECT}.dll \"\$@\"" > /app/publish/ent
 FROM mcr.microsoft.com/playwright/dotnet:v1.49.0-noble AS runtime
 WORKDIR /app
 
-# Install .NET 8.0 runtime (Playwright image may not include it)
+# Install ASP.NET Core 8.0 runtime (includes the .NET runtime; needed by LinkedinBot.Api)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        dotnet-runtime-8.0 \
+        aspnetcore-runtime-8.0 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app/publish .

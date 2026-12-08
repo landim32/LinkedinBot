@@ -16,3 +16,18 @@ LinkedinBot.Console/appsettings.json
 LinkedinBot.Console/resume.md
 LinkedinBot.Worker/appsettings.json
 LinkedinBot.Worker/resume.md
+LinkedinBot.Api/appsettings.json
+
+# Personal / sensitive files anywhere in the tree (configs with secrets, resumes,
+# LinkedIn browser sessions, local job history). Only *.example.* templates go in.
+**/appsettings.json
+**/resume.md
+**/user-data*/
+**/*.db
+**/*.db-*
+**/job-history*.json
+# SaaS uploaded files (users' resumes)
+**/data/files/
+# SaaS secrets (Data Protection certificate): mounted at runtime, never baked into the image
+**/secrets/
+*.pfx

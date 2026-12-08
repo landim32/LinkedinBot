@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\LinkedinBot.Application\LinkedinBot.Application.csproj" />
+    <ProjectReference Include="..\LinkedinBot.Domain\LinkedinBot.Domain.csproj" />
+    <ProjectReference Include="..\LinkedinBot.Domain.Saas\LinkedinBot.Domain.Saas.csproj" />
+    <ProjectReference Include="..\LinkedinBot.DTO\LinkedinBot.DTO.csproj" />
+    <ProjectReference Include="..\LinkedinBot.Infra.Interfaces\LinkedinBot.Infra.Interfaces.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.11" />
+    <PackageReference Include="Serilog.AspNetCore" Version="8.0.3" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.9.0" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
