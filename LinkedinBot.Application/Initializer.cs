@@ -27,6 +27,9 @@ public static class Initializer
         services.Configure<ResumeSettings>(configuration.GetSection(ResumeSettings.SectionName));
         services.Configure<DataConnectionSettings>(configuration.GetSection(DataConnectionSettings.SectionName));
 
+        // Validate mode/browser configuration before anything launches a browser.
+        ValidateApplicationMode(configuration);
+
         // Job history repository (config-based selection)
         var jobHistorySection = configuration.GetSection(DataConnectionSettings.SectionName);
         var provider = jobHistorySection.GetValue<string>(nameof(DataConnectionSettings.Provider)) ?? "json";
@@ -60,9 +63,51 @@ public static class Initializer
         services.AddTransient<ILinkedInSearchAppService, LinkedInSearchAppService>();
         services.AddTransient<ILinkedInApplyAppService, LinkedInApplyAppService>();
 
+        services.AddTransient<IExternalApplyAppService, ExternalApplyAppService>();
+
         // Domain services
         services.AddTransient<IJobAnalyzerService, JobAnalyzerService>();
+        services.AddTransient<IJobRoutingService, JobRoutingService>();
 
         return services;
+    }
+
+    /// <summary>
+    /// Fails fast on an unusable mode/browser combination. This runs during host construction —
+    /// before Playwright starts — so an invalid configuration never opens a browser.
+    /// </summary>
+    private static void ValidateApplicationMode(IConfiguration configuration)
+    {
+        var jobSearchSection = configuration.GetSection(JobSearchSettings.SectionName);
+        var rawMode = jobSearchSection.GetValue<string>(nameof(JobSearchSettings.ApplicationMode))
+                      ?? nameof(ApplicationMode.EasyApplyOnly);
+
+        if (!Enum.TryParse<ApplicationMode>(rawMode, ignoreCase: true, out var mode))
+        {
+            throw new InvalidOperationException(
+                $"JobSearch:ApplicationMode has an unrecognized value '{rawMode}'. " +
+                $"Valid values: {nameof(ApplicationMode.EasyApplyOnly)}, " +
+                $"{nameof(ApplicationMode.ExternalOnly)}, {nameof(ApplicationMode.Both)}.");
+        }
+
+        var browserSection = configuration.GetSection(BrowserSettings.SectionName);
+        var headless = browserSection.GetValue<bool>(nameof(BrowserSettings.Headless));
+
+        var needsVisibleBrowser = mode is ApplicationMode.ExternalOnly or ApplicationMode.Both;
+        if (needsVisibleBrowser && headless)
+        {
+            throw new InvalidOperationException(
+                $"JobSearch:ApplicationMode '{mode}' requires a visible browser, but Browser:Headless " +
+                $"is true. Set Browser:Headless to false, or use ApplicationMode " +
+                $"'{nameof(ApplicationMode.EasyApplyOnly)}'.");
+        }
+
+        var maxOpenTabs = browserSection.GetValue<int?>(nameof(BrowserSettings.MaxOpenTabs)) ?? 5;
+        if (maxOpenTabs < 0)
+        {
+            throw new InvalidOperationException(
+                $"Browser:MaxOpenTabs must be zero or greater (found {maxOpenTabs}). " +
+                "A negative value is not a synonym for unlimited.");
+        }
     }
 }

@@ -137,7 +137,9 @@ public class ChatGptAppService : IChatGptService
         var completion = await _client.CompleteChatAsync(messages);
         var answer = completion.Value.Content[0].Text.Trim();
 
-        _logger.LogInformation("Q: {Question} → A: {Answer}", question, answer);
+        // The answer is derived from the resume (phone, salary, experience), so only its shape is
+        // logged — never its content (constitution Principle V).
+        _logger.LogInformation("Answered form question '{Question}' ({Length} char(s))", question, answer.Length);
         return answer;
     }
 

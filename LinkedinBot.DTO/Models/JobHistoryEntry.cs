@@ -16,4 +16,10 @@ public class JobHistoryEntry
     public string? MissingRequirements { get; set; }
     public DateTime AnalyzedAt { get; set; }
     public DateTime? AppliedAt { get; set; }
+
+    /// <summary>Employer destination reached for an externally prepared application. Null for Easy Apply.</summary>
+    public string? ExternalUrl { get; set; }
+
+    /// <summary>Number of fields the bot populated on the external page. Null for Easy Apply.</summary>
+    public int? FieldsFilled { get; set; }
 }

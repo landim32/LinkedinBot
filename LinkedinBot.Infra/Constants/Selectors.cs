@@ -48,4 +48,34 @@ public static class Selectors
     public const string AllFiltersButtonText = "Todos os filtros";
     public const string ShowResultsButtonText = "Mostrar";
     public const string EasyApplyButtonText = "Candidatura simplificada";
+
+    // External apply (non-"Cadastro Simplificado") — the apply button leaves LinkedIn.
+    // NOTE: EasyApplyButton (".jobs-apply-button") is present on BOTH kinds of posting, so the
+    // button's rendered text is the only reliable discriminator.
+    public const string ExternalApplyButtonText = "Candidatar-se";
+    public const string ExternalApplyIcon = "svg[data-test-icon='link-external-small']";
+
+    /// <summary>
+    /// Generic form selectors for employer career sites. These are deliberately vendor-neutral:
+    /// the bot must work on sites it has never seen, so nothing here may encode site knowledge.
+    /// </summary>
+    public static class ExternalForm
+    {
+        public const string Container = "body";
+
+        public const string TextInput =
+            "input[type='text'], input[type='tel'], input[type='email'], input[type='number'], " +
+            "input[type='date'], input[type='url'], input:not([type])";
+
+        public const string Textarea = "textarea";
+        public const string Select = "select";
+        public const string Radio = "input[type='radio']";
+        public const string Checkbox = "input[type='checkbox']";
+        public const string FieldGroup = "fieldset, [role='radiogroup']";
+
+        /// <summary>Elements that must never be activated under the FillOnly policy.</summary>
+        public const string ForbiddenToActivate =
+            "button, a, input[type='submit'], input[type='button'], " +
+            "input[type='image'], input[type='reset'], [role='button'], [role='link']";
+    }
 }

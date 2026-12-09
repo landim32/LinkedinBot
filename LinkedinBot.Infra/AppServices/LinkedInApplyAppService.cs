@@ -1,6 +1,7 @@
 using LinkedinBot.Domain.Services.Interfaces;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Constants;
+using LinkedinBot.Infra.Forms;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -10,8 +11,8 @@ namespace LinkedinBot.Infra.AppServices;
 
 public class LinkedInApplyAppService : ILinkedInApplyAppService
 {
-    private readonly IChatGptService _chatGptService;
     private readonly ILogger<LinkedInApplyAppService> _logger;
+    private readonly FormFieldFiller _filler;
     private readonly int _maxFormSteps;
 
     public LinkedInApplyAppService(
@@ -19,9 +20,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         IOptions<JobSearchSettings> settings,
         ILogger<LinkedInApplyAppService> logger)
     {
-        _chatGptService = chatGptService;
         _maxFormSteps = settings.Value.MaxFormSteps;
         _logger = logger;
+        _filler = new FormFieldFiller(chatGptService, logger);
     }
 
     public async Task<bool> ApplyToJobAsync(IPage page, JobListing job, Func<int, bool>? onUnrecognizedAction = null)
@@ -52,7 +53,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                 await Task.Delay(Random.Shared.Next(1000, 2000));
 
-                await FillCurrentStepAsync(page, modal);
+                await _filler.FillAsync(modal, InteractionPolicy.Full);
 
                 // Check for validation errors before attempting to advance
                 if (await HasValidationErrorsAsync(modal))
@@ -87,7 +88,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                         {
                             _logger.LogWarning("Validation errors found at step {Step}. Attempting to fix...", step + 1);
                             await Task.Delay(1000);
-                            await FillCurrentStepAsync(page, modal);
+                            await _filler.FillAsync(modal, InteractionPolicy.Full);
                             await ClickButtonByTextAsync(modal, Selectors.NextButtonText);
                             await Task.Delay(1500);
 
@@ -137,7 +138,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                         _logger.LogInformation("=== Extra form step {Step}/{Max} ===", extraStep + 1, _maxFormSteps);
 
                         await Task.Delay(Random.Shared.Next(1000, 2000));
-                        await FillCurrentStepAsync(page, modal);
+                        await _filler.FillAsync(modal, InteractionPolicy.Full);
 
                         if (await HasValidationErrorsAsync(modal))
                             _logger.LogWarning("Validation errors detected at extra step {Step}", extraStep + 1);
@@ -238,248 +239,6 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         {
             _logger.LogWarning(ex, "Error clicking Easy Apply button");
             return false;
-        }
-    }
-
-    private async Task FillCurrentStepAsync(IPage page, ILocator modal)
-    {
-        await FillTextInputsAsync(modal);
-        await FillTextareasAsync(modal);
-        await FillSelectsAsync(modal);
-        await FillRadioGroupsAsync(modal);
-    }
-
-    private async Task FillTextInputsAsync(ILocator modal)
-    {
-        var inputs = modal.Locator(Selectors.FormInput);
-        var count = await inputs.CountAsync();
-
-        for (var i = 0; i < count; i++)
-        {
-            try
-            {
-                var input = inputs.Nth(i);
-
-                if (!await input.IsVisibleAsync() || !await input.IsEditableAsync())
-                    continue;
-
-                var currentValue = await input.InputValueAsync();
-                if (!string.IsNullOrWhiteSpace(currentValue))
-                    continue;
-
-                var questionText = await GetLabelForInputAsync(modal, input);
-                if (string.IsNullOrWhiteSpace(questionText))
-                    continue;
-
-                var inputType = await input.GetAttributeAsync("type") ?? "text";
-                var answer = await _chatGptService.AnswerFormQuestionAsync(questionText);
-
-                // Sanitize: numeric/phone fields must contain only digits
-                var isNumericField = inputType is "number" or "tel";
-                var isPhoneByLabel = questionText.Contains("celular", StringComparison.OrdinalIgnoreCase)
-                                     || questionText.Contains("telefone", StringComparison.OrdinalIgnoreCase)
-                                     || questionText.Contains("phone", StringComparison.OrdinalIgnoreCase)
-                                     || questionText.Contains("whatsapp", StringComparison.OrdinalIgnoreCase);
-
-                if (isNumericField || isPhoneByLabel)
-                {
-                    var digitsOnly = new string(answer.Where(char.IsDigit).ToArray());
-                    if (string.IsNullOrEmpty(digitsOnly))
-                        digitsOnly = "0";
-                    _logger.LogInformation("Sanitized numeric answer: '{Original}' → '{Sanitized}'", answer, digitsOnly);
-                    answer = digitsOnly;
-                }
-
-                await input.FillAsync(answer);
-
-                _logger.LogInformation("Filled input '{Question}' with '{Answer}' (type={Type})", questionText, answer, inputType);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Error filling text input {Index}", i);
-            }
-        }
-    }
-
-    private async Task FillTextareasAsync(ILocator modal)
-    {
-        var textareas = modal.Locator(Selectors.FormTextarea);
-        var count = await textareas.CountAsync();
-
-        for (var i = 0; i < count; i++)
-        {
-            try
-            {
-                var textarea = textareas.Nth(i);
-
-                if (!await textarea.IsVisibleAsync() || !await textarea.IsEditableAsync())
-                    continue;
-
-                var currentValue = await textarea.InputValueAsync();
-                if (!string.IsNullOrWhiteSpace(currentValue))
-                    continue;
-
-                var questionText = await GetLabelForInputAsync(modal, textarea);
-                if (string.IsNullOrWhiteSpace(questionText))
-                    questionText = "Additional information or cover letter";
-
-                var answer = await _chatGptService.AnswerFormQuestionAsync(questionText);
-                await textarea.FillAsync(answer);
-
-                _logger.LogInformation("Filled textarea '{Question}'", questionText);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Error filling textarea {Index}", i);
-            }
-        }
-    }
-
-    private async Task FillSelectsAsync(ILocator modal)
-    {
-        var selects = modal.Locator(Selectors.FormSelect);
-        var count = await selects.CountAsync();
-        _logger.LogInformation("Found {Count} select(s) to process", count);
-
-        for (var i = 0; i < count; i++)
-        {
-            try
-            {
-                var select = selects.Nth(i);
-
-                if (!await select.IsVisibleAsync())
-                {
-                    _logger.LogInformation("Select {Index} is not visible, skipping", i);
-                    continue;
-                }
-
-                var questionText = await GetLabelForInputAsync(modal, select);
-                _logger.LogInformation("Select {Index} label: '{Label}'", i, questionText);
-
-                // Check if already has a valid selection (not the placeholder)
-                var currentValue = await select.InputValueAsync();
-                _logger.LogInformation("Select {Index} current value attribute: '{Value}'", i, currentValue?.Trim());
-                if (!string.IsNullOrWhiteSpace(currentValue) && !IsPlaceholderOption(currentValue))
-                {
-                    _logger.LogInformation("Select already has valid value: '{Value}', skipping", currentValue.Trim());
-                    continue;
-                }
-
-                // Collect option value/text pairs for reliable selection
-                var optionElements = select.Locator("option");
-                var optionCount = await optionElements.CountAsync();
-                var optionPairs = new List<(string Value, string Text)>();
-
-                for (var j = 0; j < optionCount; j++)
-                {
-                    var opt = optionElements.Nth(j);
-                    var val = (await opt.GetAttributeAsync("value") ?? "").Trim();
-                    var txt = (await opt.InnerTextAsync()).Trim();
-                    optionPairs.Add((val, txt));
-                }
-
-                _logger.LogInformation("Select options found: [{Options}]",
-                    string.Join(", ", optionPairs.Select(p => $"{p.Text} (value={p.Value})")));
-
-                var validPairs = optionPairs
-                    .Where(p => !string.IsNullOrWhiteSpace(p.Text) && !IsPlaceholderOption(p.Text))
-                    .ToList();
-
-                if (validPairs.Count == 0)
-                {
-                    _logger.LogWarning("No valid options found for select {Index}", i);
-                    continue;
-                }
-
-                if (string.IsNullOrWhiteSpace(questionText))
-                {
-                    _logger.LogWarning("No label found for select {Index}, skipping", i);
-                    continue;
-                }
-
-                var validTexts = validPairs.Select(p => p.Text).ToList();
-                var answer = await _chatGptService.AnswerFormQuestionAsync(questionText, validTexts);
-                var bestMatchText = FindBestMatch(answer, validTexts);
-                var bestMatchValue = validPairs.First(p => p.Text == bestMatchText).Value;
-
-                _logger.LogInformation("Q: {Question} → A: {Answer} (matched: '{Match}', value: '{Value}')",
-                    questionText, answer, bestMatchText, bestMatchValue);
-
-                await select.SelectOptionAsync(new SelectOptionValue { Value = bestMatchValue });
-                await Task.Delay(500);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Error filling select {Index}", i);
-            }
-        }
-    }
-
-    private static bool IsPlaceholderOption(string text)
-    {
-        var normalized = text.Trim().ToLowerInvariant();
-        return string.IsNullOrWhiteSpace(normalized)
-               || normalized.Contains("selecionar")  // pt-BR
-               || normalized.Contains("selecciona")   // es
-               || normalized.Contains("select")        // en
-               || normalized.Contains("escolha")       // pt-BR
-               || normalized.Contains("choose")        // en
-               || normalized.Contains("elige")         // es
-               || normalized.Contains("opción")        // es
-               || normalized.Contains("opção")         // pt-BR
-               || normalized == "--";
-    }
-
-    private async Task FillRadioGroupsAsync(ILocator modal)
-    {
-        var fieldsets = modal.Locator(Selectors.FormFieldset);
-        var count = await fieldsets.CountAsync();
-
-        for (var i = 0; i < count; i++)
-        {
-            try
-            {
-                var fieldset = fieldsets.Nth(i);
-
-                if (!await fieldset.IsVisibleAsync())
-                    continue;
-
-                var radios = fieldset.Locator("input[type='radio']");
-                if (await radios.CountAsync() == 0)
-                    continue;
-
-                var checkedRadio = fieldset.Locator("input[type='radio']:checked");
-                if (await checkedRadio.CountAsync() > 0)
-                    continue;
-
-                var legend = fieldset.Locator("legend, span.fb-dash-form-element__label");
-                var questionText = await legend.CountAsync() > 0
-                    ? await legend.First.InnerTextAsync()
-                    : "";
-
-                if (string.IsNullOrWhiteSpace(questionText))
-                    continue;
-
-                var labels = fieldset.Locator("label");
-                var labelTexts = (await labels.AllInnerTextsAsync()).ToList();
-
-                if (labelTexts.Count == 0)
-                    continue;
-
-                var answer = await _chatGptService.AnswerFormQuestionAsync(questionText, labelTexts);
-                var bestMatch = FindBestMatch(answer, labelTexts);
-
-                var targetLabel = fieldset.Locator($"label:has-text('{EscapeForSelector(bestMatch)}')");
-                if (await targetLabel.CountAsync() > 0)
-                {
-                    await targetLabel.First.ClickAsync();
-                    _logger.LogInformation("Selected radio '{Answer}' for '{Question}'", bestMatch, questionText);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Error filling radio group {Index}", i);
-            }
         }
     }
 
@@ -631,59 +390,6 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         {
             _logger.LogInformation(ex, "Error dismissing modal");
         }
-    }
-
-    private static async Task<string> GetLabelForInputAsync(ILocator modal, ILocator input)
-    {
-        try
-        {
-            var inputId = await input.GetAttributeAsync("id");
-            if (!string.IsNullOrWhiteSpace(inputId))
-            {
-                var label = modal.Locator($"label[for='{inputId}']");
-                if (await label.CountAsync() > 0)
-                    return (await label.First.InnerTextAsync()).Trim();
-            }
-
-            var ariaLabel = await input.GetAttributeAsync("aria-label");
-            if (!string.IsNullOrWhiteSpace(ariaLabel))
-                return ariaLabel.Trim();
-
-            var placeholder = await input.GetAttributeAsync("placeholder");
-            if (!string.IsNullOrWhiteSpace(placeholder))
-                return placeholder.Trim();
-
-            var parentLabel = input.Locator("xpath=ancestor::div[contains(@class, 'form')]//label");
-            if (await parentLabel.CountAsync() > 0)
-                return (await parentLabel.First.InnerTextAsync()).Trim();
-        }
-        catch
-        {
-            // Ignore label extraction errors
-        }
-
-        return string.Empty;
-    }
-
-    private static string FindBestMatch(string answer, List<string> options)
-    {
-        var exact = options.FirstOrDefault(o =>
-            o.Equals(answer, StringComparison.OrdinalIgnoreCase));
-        if (exact is not null)
-            return exact;
-
-        var contains = options.FirstOrDefault(o =>
-            o.Contains(answer, StringComparison.OrdinalIgnoreCase)
-            || answer.Contains(o, StringComparison.OrdinalIgnoreCase));
-        if (contains is not null)
-            return contains;
-
-        return options.First();
-    }
-
-    private static string EscapeForSelector(string text)
-    {
-        return text.Replace("'", "\\'");
     }
 
     private enum FormAction
