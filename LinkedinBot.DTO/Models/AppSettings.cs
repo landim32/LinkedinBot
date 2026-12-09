@@ -14,6 +14,9 @@ public class OpenAISettings
 
     public string ApiKey { get; set; } = string.Empty;
     public string Model { get; set; } = "gpt-4o";
+
+    /// <summary>OpenAI-compatible base URL. Empty = official OpenAI API.</summary>
+    public string Endpoint { get; set; } = string.Empty;
 }
 
 public class JobSearchSettings
@@ -76,4 +79,7 @@ public class ResumeSettings
     public const string SectionName = "Resume";
 
     public string MarkdownPath { get; set; } = "./resume.md";
+
+    /// <summary>PDF/DOC/DOCX resume uploaded when Easy Apply asks for one (max 2 MB). Empty = no upload.</summary>
+    public string PdfPath { get; set; } = string.Empty;
 }
