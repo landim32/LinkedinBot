@@ -31,7 +31,7 @@
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-Derived from `.specify/memory/constitution.md` v2.0.0. Mark each gate PASS / FAIL / N/A with a
+Derived from `.specify/memory/constitution.md` v3.0.0. Mark each gate PASS / FAIL / N/A with a
 one-line justification. Any FAIL must be recorded in Complexity Tracking below or the plan is blocked.
 
 - [ ] **I. Camadas** — Todo arquivo novo/alterado está na camada dona da responsabilidade, sem
@@ -48,8 +48,9 @@ one-line justification. Any FAIL must be recorded in Complexity Tracking below o
       Candidaturas externas continuam sem envio automático?
 - [ ] **V. Observabilidade** — Níveis Serilog corretos e nenhum segredo, token, cookie ou currículo
       em log?
-- [ ] **Skills** — `dotnet-architecture` para entidades novas; `dotnet-auth` para autenticação;
-      `dotnet-multi-tenant` para isolamento por tenant?
+- [ ] **Skills** — `dotnet-architecture` para entidades novas; `dotnet-auth` para autenticação?
+- [ ] **Isolamento e erros** — Toda entidade de usuário tem `user_id` + filtro global e o usuário vem
+      só da claim/contexto do job? Erros de negócio via `AppException`, e 500 genérico sem `ex.Message`?
 - [ ] **Banco** — Tabelas/colunas novas em snake_case, PK bigint `{entidade}_id`, sem Cascade, e
       migration para todo provider EF afetado?
 - [ ] **Testes** — Mudança no SaaS tem testes do `qa-developer` (`LinkedinBot.Tests` /
