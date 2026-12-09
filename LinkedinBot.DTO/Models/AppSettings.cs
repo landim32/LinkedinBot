@@ -24,7 +24,19 @@ public class JobSearchSettings
     public string GeoId { get; set; } = "106057199";
     public int Distance { get; set; } = 25;
     public string ExperienceLevel { get; set; } = "4";
-    public bool EasyApply { get; set; } = true;
+
+    /// <summary>
+    /// Which postings to pursue: EasyApplyOnly (default) | ExternalOnly | Both.
+    /// Bound as a string and parsed at startup so an unrecognized value fails loudly instead of
+    /// silently defaulting. Supersedes the former EasyApply bool.
+    /// </summary>
+    public string ApplicationMode { get; set; } = nameof(DTO.Models.ApplicationMode.EasyApplyOnly);
+
+    /// <summary>
+    /// When false, external tabs still open but no field is filled — useful for triage-only runs.
+    /// </summary>
+    public bool ExternalAssistedFill { get; set; } = true;
+
     public string RemoteFilter { get; set; } = "2";
     public int MaxApplicationsPerRun { get; set; } = 50;
     public int SearchIntervalMinutes { get; set; } = 5;
@@ -42,6 +54,12 @@ public class BrowserSettings
     public int SlowMo { get; set; } = 500;
     public string UserDataDir { get; set; } = "./user-data";
     public string Channel { get; set; } = "chrome";
+
+    /// <summary>
+    /// Maximum assisted-fill tabs open at once, excluding the LinkedIn working tab.
+    /// Reaching it pauses the run. 0 pauses before the first external posting.
+    /// </summary>
+    public int MaxOpenTabs { get; set; } = 5;
 }
 
 public class DataConnectionSettings

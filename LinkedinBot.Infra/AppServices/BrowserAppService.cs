@@ -60,6 +60,59 @@ public class BrowserAppService : IBrowserAppService
         return await _context.NewPageAsync();
     }
 
+    public async Task<IPage> OpenTabAsync(string url)
+    {
+        var context = RequireContext();
+
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(url, new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded,
+            Timeout = 30000
+        });
+
+        _logger.LogInformation("Opened new tab at {Url} (assisted tabs now: {Count})", url, CountAssistedTabs());
+        return page;
+    }
+
+    /// <summary>
+    /// Reads the live page collection every call. Playwright drops closed pages from it, so a tab the
+    /// human closed frees budget immediately — a stored counter could not do that.
+    /// </summary>
+    public IReadOnlyList<IPage> GetAssistedTabs()
+    {
+        var context = RequireContext();
+
+        // Pages[0] is the LinkedIn working tab established by GetPageAsync.
+        return context.Pages.Skip(1).Where(p => !p.IsClosed).ToList();
+    }
+
+    public int CountAssistedTabs() => GetAssistedTabs().Count;
+
+    public async Task<IPage> CaptureNewTabAsync(Func<Task> trigger, int timeoutMs = 15000)
+    {
+        var context = RequireContext();
+
+        var page = await context.RunAndWaitForPageAsync(trigger, new BrowserContextRunAndWaitForPageOptions
+        {
+            Timeout = timeoutMs
+        });
+
+        await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded,
+            new PageWaitForLoadStateOptions { Timeout = timeoutMs });
+
+        _logger.LogInformation("Captured new tab at {Url} (assisted tabs now: {Count})", page.Url, CountAssistedTabs());
+        return page;
+    }
+
+    private IBrowserContext RequireContext()
+    {
+        if (_context is null)
+            throw new InvalidOperationException("Browser not initialized. Call InitializeAsync first.");
+
+        return _context;
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_context is not null)

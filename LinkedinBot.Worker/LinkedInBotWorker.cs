@@ -27,6 +27,15 @@ public class LinkedInBotWorker : BackgroundService
         // Singleton services — resolved once
         var browserService = _serviceProvider.GetRequiredService<IBrowserAppService>();
         var settings = _serviceProvider.GetRequiredService<IOptions<JobSearchSettings>>().Value;
+        var browserSettings = _serviceProvider.GetRequiredService<IOptions<BrowserSettings>>().Value;
+
+        // Validated at startup by Initializer; parse leniently here.
+        var applicationMode = Enum.TryParse<ApplicationMode>(settings.ApplicationMode, ignoreCase: true, out var parsedMode)
+            ? parsedMode
+            : ApplicationMode.EasyApplyOnly;
+
+        _logger.LogInformation("Application mode: {Mode} (max open tabs: {MaxTabs})",
+            applicationMode, browserSettings.MaxOpenTabs);
 
         await browserService.InitializeAsync();
         var page = await browserService.GetPageAsync();
@@ -65,6 +74,8 @@ public class LinkedInBotWorker : BackgroundService
                 var applyService = provider.GetRequiredService<ILinkedInApplyAppService>();
                 var analyzerService = provider.GetRequiredService<IJobAnalyzerService>();
                 var historyService = provider.GetRequiredService<IJobHistoryAppService>();
+                var externalApplyService = provider.GetRequiredService<IExternalApplyAppService>();
+                var routingService = provider.GetRequiredService<IJobRoutingService>();
 
                 if (cycleNumber > 1)
                     await authService.EnsureLoggedInAsync(page);
@@ -83,7 +94,9 @@ public class LinkedInBotWorker : BackgroundService
                     continue;
                 }
 
-                var appliedCount = sessionResults.Count(r => r.Status == ApplicationStatus.Applied);
+                var appliedCount = sessionResults.Count(r =>
+                r.Status == ApplicationStatus.Applied
+                || r.Status == ApplicationStatus.PreparedExternally);
 
                 foreach (var job in newJobs)
                 {
@@ -113,18 +126,65 @@ public class LinkedInBotWorker : BackgroundService
                             continue;
                         }
 
-                        if (!job.IsEasyApply)
+                        var route = routingService.Route(applicationMode, job.Kind);
+
+                        if (route.Action == RouteAction.Skip)
                         {
                             var result = new ApplicationResult
                             {
                                 Job = job,
                                 Status = ApplicationStatus.Skipped,
-                                Reason = "Not an Easy Apply job"
+                                Reason = route.Reason
                             };
                             sessionResults.Add(result);
+                            _logger.LogInformation("Skipped: {Reason}", route.Reason);
 
                             await historyService.SaveJobResultAsync(
                                 ToHistoryEntry(job, result, compatibility));
+                            continue;
+                        }
+
+                        if (route.Action == RouteAction.PrepareExternal)
+                        {
+                            // No human is available to clear tabs here, so reaching the ceiling ends
+                            // the cycle cleanly instead of blocking forever.
+                            var openTabs = browserService.CountAssistedTabs();
+                            if (openTabs >= browserSettings.MaxOpenTabs)
+                            {
+                                _logger.LogWarning(
+                                    "Open-tab ceiling reached ({Open}/{Max}) with no interactive prompt " +
+                                    "available. Ending cycle.", openTabs, browserSettings.MaxOpenTabs);
+                                break;
+                            }
+
+                            var session = await externalApplyService.PrepareApplicationAsync(page, job, stoppingToken);
+
+                            var externalResult = new ApplicationResult
+                            {
+                                Job = job,
+                                Status = session is not null
+                                    ? ApplicationStatus.PreparedExternally
+                                    : ApplicationStatus.Failed,
+                                Reason = session is not null
+                                    ? "Application page opened and pre-filled; awaiting submission"
+                                    : "Could not reach the employer's application page"
+                            };
+                            sessionResults.Add(externalResult);
+
+                            await historyService.SaveJobResultAsync(
+                                ToHistoryEntry(job, externalResult, compatibility, session));
+
+                            if (session is not null)
+                            {
+                                appliedCount++;
+                                _logger.LogInformation(
+                                    "Prepared externally: {Title} at {Company} — {Filled} field(s) filled ({Count}/{Max})",
+                                    job.Title, job.Company, session.Fill.Filled, appliedCount,
+                                    settings.MaxApplicationsPerRun);
+                            }
+
+                            // Not dismissed: the application is not complete.
+                            await Task.Delay(Random.Shared.Next(3000, 7000), stoppingToken);
                             continue;
                         }
 
@@ -217,6 +277,7 @@ public class LinkedInBotWorker : BackgroundService
         _logger.LogInformation("--- Cycle {Cycle} Summary ---", cycleNumber);
         _logger.LogInformation("Total jobs found:    {Total}", totalJobsFound);
         _logger.LogInformation("Applied:             {Applied}", results.Count(r => r.Status == ApplicationStatus.Applied));
+        _logger.LogInformation("Prepared externally: {Prepared}", results.Count(r => r.Status == ApplicationStatus.PreparedExternally));
         _logger.LogInformation("Incompatible:        {Incompatible}", results.Count(r => r.Status == ApplicationStatus.Incompatible));
         _logger.LogInformation("Skipped:             {Skipped}", results.Count(r => r.Status == ApplicationStatus.Skipped));
         _logger.LogInformation("Failed:              {Failed}", results.Count(r => r.Status == ApplicationStatus.Failed));
@@ -229,6 +290,7 @@ public class LinkedInBotWorker : BackgroundService
         _logger.LogInformation("Total cycles:        {Cycles}", totalCycles);
         _logger.LogInformation("Total jobs analyzed: {Total}", results.Count);
         _logger.LogInformation("Applied:             {Applied}", results.Count(r => r.Status == ApplicationStatus.Applied));
+        _logger.LogInformation("Prepared externally: {Prepared}", results.Count(r => r.Status == ApplicationStatus.PreparedExternally));
         _logger.LogInformation("Incompatible:        {Incompatible}", results.Count(r => r.Status == ApplicationStatus.Incompatible));
         _logger.LogInformation("Skipped:             {Skipped}", results.Count(r => r.Status == ApplicationStatus.Skipped));
         _logger.LogInformation("Failed:              {Failed}", results.Count(r => r.Status == ApplicationStatus.Failed));
@@ -236,10 +298,15 @@ public class LinkedInBotWorker : BackgroundService
     }
 
     private static JobHistoryEntry ToHistoryEntry(
-        JobListing job, ApplicationResult result, CompatibilityResult? compatibility = null)
+        JobListing job,
+        ApplicationResult result,
+        CompatibilityResult? compatibility = null,
+        ExternalApplySession? session = null)
     {
         return new JobHistoryEntry
         {
+            ExternalUrl = session?.DestinationUrl ?? job.ExternalApplyUrl,
+            FieldsFilled = session?.Fill.Filled,
             JobUrl = job.JobUrl,
             Title = job.Title,
             Company = job.Company,

@@ -42,6 +42,12 @@ namespace LinkedinBot.Infra.Sqlite.Data.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ExternalUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("FieldsFilled")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("JobUrl")
                         .IsRequired()
                         .HasColumnType("TEXT");

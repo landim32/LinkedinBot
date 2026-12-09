@@ -50,7 +50,18 @@ try
     var applyService = provider.GetRequiredService<ILinkedInApplyAppService>();
     var analyzerService = provider.GetRequiredService<IJobAnalyzerService>();
     var historyService = provider.GetRequiredService<IJobHistoryAppService>();
+    var externalApplyService = provider.GetRequiredService<IExternalApplyAppService>();
+    var routingService = provider.GetRequiredService<IJobRoutingService>();
     var settings = provider.GetRequiredService<IOptions<JobSearchSettings>>().Value;
+    var browserSettings = provider.GetRequiredService<IOptions<BrowserSettings>>().Value;
+
+    // Validated at startup by Initializer; parse leniently here.
+    var applicationMode = Enum.TryParse<ApplicationMode>(settings.ApplicationMode, ignoreCase: true, out var parsedMode)
+        ? parsedMode
+        : ApplicationMode.EasyApplyOnly;
+
+    Log.Information("Application mode: {Mode} (max open tabs: {MaxTabs})",
+        applicationMode, browserSettings.MaxOpenTabs);
 
     // 1. Initialize browser and load history
     await browserService.InitializeAsync();
@@ -96,7 +107,9 @@ try
 
             // 3d. Process each new job
             var cycleResults = new List<ApplicationResult>();
-            var appliedCount = sessionResults.Count(r => r.Status == ApplicationStatus.Applied);
+            var appliedCount = sessionResults.Count(r =>
+                r.Status == ApplicationStatus.Applied
+                || r.Status == ApplicationStatus.PreparedExternally);
 
             foreach (var job in newJobs)
             {
@@ -137,19 +150,81 @@ try
                         continue;
                     }
 
-                    // Check Easy Apply
-                    if (!job.IsEasyApply)
+                    // Decide what to do with this posting, given the active mode
+                    var route = routingService.Route(applicationMode, job.Kind);
+
+                    if (route.Action == RouteAction.Skip)
                     {
                         var result = new ApplicationResult
                         {
                             Job = job,
                             Status = ApplicationStatus.Skipped,
-                            Reason = "Not an Easy Apply job"
+                            Reason = route.Reason
                         };
                         cycleResults.Add(result);
                         sessionResults.Add(result);
+                        Log.Information("Skipped: {Reason}", route.Reason);
 
                         await historyService.SaveJobResultAsync(ToHistoryEntry(job, result, compatibility));
+                        continue;
+                    }
+
+                    if (route.Action == RouteAction.PrepareExternal)
+                    {
+                        // Tab budget: pause rather than open a tab beyond the ceiling
+                        var openTabs = browserService.CountAssistedTabs();
+                        if (openTabs >= browserSettings.MaxOpenTabs)
+                        {
+                            if (!settings.InteractivePrompt)
+                            {
+                                Log.Warning(
+                                    "Open-tab ceiling reached ({Open}/{Max}) and no interactive prompt is " +
+                                    "available. Ending cycle.", openTabs, browserSettings.MaxOpenTabs);
+                                break;
+                            }
+
+                            var keepGoing = PromptUserAtTabLimit(openTabs, browserSettings.MaxOpenTabs,
+                                browserService.CountAssistedTabs);
+
+                            if (!keepGoing)
+                            {
+                                Log.Information("User requested stop at the open-tab ceiling.");
+                                cts.Cancel();
+                                break;
+                            }
+                        }
+
+                        var session = await externalApplyService.PrepareApplicationAsync(page, job, cts.Token);
+
+                        var externalResult = new ApplicationResult
+                        {
+                            Job = job,
+                            Status = session is not null
+                                ? ApplicationStatus.PreparedExternally
+                                : ApplicationStatus.Failed,
+                            Reason = session is not null
+                                ? "Application page opened and pre-filled; awaiting your submission"
+                                : "Could not reach the employer's application page"
+                        };
+                        cycleResults.Add(externalResult);
+                        sessionResults.Add(externalResult);
+
+                        await historyService.SaveJobResultAsync(
+                            ToHistoryEntry(job, externalResult, compatibility, session));
+
+                        if (session is not null)
+                        {
+                            appliedCount++;
+                            Log.Information(
+                                "Prepared externally: {Title} at {Company} — {Filled} field(s) filled, " +
+                                "tab left open for you ({Count}/{Max})",
+                                job.Title, job.Company, session.Fill.Filled, appliedCount,
+                                settings.MaxApplicationsPerRun);
+                        }
+
+                        // An externally prepared posting is NOT dismissed — the application is not
+                        // complete, so it must stay visible in the feed.
+                        await Task.Delay(Random.Shared.Next(3000, 7000), cts.Token);
                         continue;
                     }
 
@@ -253,6 +328,7 @@ static void PrintCycleSummary(int cycleNumber, List<ApplicationResult> results, 
     Log.Information("Total jobs found:    {Total}", totalJobsFound);
     Log.Information("New jobs processed:  {Processed}", results.Count);
     Log.Information("Applied:             {Applied}", results.Count(r => r.Status == ApplicationStatus.Applied));
+    Log.Information("Prepared externally: {Prepared} (awaiting your submission)", results.Count(r => r.Status == ApplicationStatus.PreparedExternally));
     Log.Information("Incompatible:        {Incompatible}", results.Count(r => r.Status == ApplicationStatus.Incompatible));
     Log.Information("Skipped:             {Skipped}", results.Count(r => r.Status == ApplicationStatus.Skipped));
     Log.Information("Failed:              {Failed}", results.Count(r => r.Status == ApplicationStatus.Failed));
@@ -269,6 +345,7 @@ static void PrintSessionSummary(List<ApplicationResult> results, DateTime starte
     Log.Information("Session duration:    {Duration}", elapsed.ToString(@"hh\:mm\:ss"));
     Log.Information("Total jobs analyzed: {Total}", results.Count);
     Log.Information("Applied:             {Applied}", results.Count(r => r.Status == ApplicationStatus.Applied));
+    Log.Information("Prepared externally: {Prepared} (awaiting your submission)", results.Count(r => r.Status == ApplicationStatus.PreparedExternally));
     Log.Information("Incompatible:        {Incompatible}", results.Count(r => r.Status == ApplicationStatus.Incompatible));
     Log.Information("Skipped:             {Skipped}", results.Count(r => r.Status == ApplicationStatus.Skipped));
     Log.Information("Failed:              {Failed}", results.Count(r => r.Status == ApplicationStatus.Failed));
@@ -284,13 +361,30 @@ static void PrintSessionSummary(List<ApplicationResult> results, DateTime starte
             Log.Information("  - {Title} at {Company}", r.Job.Title, r.Job.Company);
         }
     }
+
+    var preparedJobs = results.Where(r => r.Status == ApplicationStatus.PreparedExternally).ToList();
+    if (preparedJobs.Count > 0)
+    {
+        Log.Information("");
+        Log.Information("Prepared for you to submit (tabs left open):");
+        foreach (var r in preparedJobs)
+        {
+            Log.Information("  - {Title} at {Company} -> {Url}",
+                r.Job.Title, r.Job.Company, r.Job.ExternalApplyUrl ?? "(destination unknown)");
+        }
+    }
 }
 
 static JobHistoryEntry ToHistoryEntry(
-    JobListing job, ApplicationResult result, CompatibilityResult? compatibility = null)
+    JobListing job,
+    ApplicationResult result,
+    CompatibilityResult? compatibility = null,
+    ExternalApplySession? session = null)
 {
     return new JobHistoryEntry
     {
+        ExternalUrl = session?.DestinationUrl ?? job.ExternalApplyUrl,
+        FieldsFilled = session?.Fill.Filled,
         JobUrl = job.JobUrl,
         Title = job.Title,
         Company = job.Company,
@@ -307,6 +401,42 @@ static JobHistoryEntry ToHistoryEntry(
         AnalyzedAt = DateTime.UtcNow,
         AppliedAt = result.AppliedAt
     };
+}
+
+static bool PromptUserAtTabLimit(int openTabs, int maxTabs, Func<int> recountTabs)
+{
+    while (true)
+    {
+        Log.Warning("Bot paused: open-tab ceiling reached ({Open}/{Max}).", openTabs, maxTabs);
+        Console.WriteLine();
+        Console.WriteLine($"==> {openTabs} assisted-fill tab(s) are open, and the limit is {maxTabs}.");
+        Console.WriteLine("    Review and submit the applications in those tabs, close the ones you");
+        Console.WriteLine("    are done with, then:");
+        Console.WriteLine("    [C] Continue — re-checks how many tabs are still open");
+        Console.WriteLine("    [S] Stop the bot (open tabs are left untouched)");
+        Console.Write("    Choice: ");
+
+        string? input;
+        while (true)
+        {
+            input = Console.ReadLine()?.Trim().ToUpperInvariant();
+            if (input is "C" or "S") break;
+            Console.Write("    Invalid option. Enter C or S: ");
+        }
+
+        if (input is "S") return false;
+
+        // Re-count live tabs: closing tabs is what actually frees budget.
+        openTabs = recountTabs();
+        if (openTabs < maxTabs)
+        {
+            Log.Information("Resuming — {Open}/{Max} tabs open.", openTabs, maxTabs);
+            return true;
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"    Still {openTabs} tab(s) open, which is not below the limit of {maxTabs}.");
+    }
 }
 
 static bool PromptUserToContinue(int step)

@@ -36,7 +36,7 @@ Clean Architecture with 10 projects. Dependency flow: Console/Worker → Applica
 | **DTO** | POCOs, settings classes, no dependencies | `Models/AppSettings.cs`, `Models/JobListing.cs`, `Models/CompatibilityResult.cs` |
 | **Domain** | Business logic + service interfaces | `Services/JobAnalyzerService.cs` (60% confidence threshold), `Services/Interfaces/IChatGptService.cs` |
 | **Infra.Interfaces** | Infrastructure contracts, uses `IPage` from Playwright | `AppServices/IBrowserAppService.cs`, `IJobHistoryAppService.cs`, `ILinkedIn*AppService.cs` |
-| **Infra** | Playwright + OpenAI AppServices | `AppServices/` (Browser, Auth, Search, Apply, ChatGpt), `Constants/Selectors.cs` |
+| **Infra** | Playwright + OpenAI AppServices | `AppServices/` (Browser, Auth, Search, Apply, ExternalApply, ChatGpt), `Forms/FormFieldFiller.cs`, `Constants/Selectors.cs` |
 | **Infra.Json** | JSON file-based job history | `Repositories/JsonJobHistoryRepository.cs` |
 | **Infra.Postgres** | Postgres job history (EF Core + Npgsql) | `Repositories/PostgresJobHistoryRepository.cs`, `Data/JobHistoryDbContext.cs` |
 | **Infra.Sqlite** | SQLite job history (EF Core) | `Repositories/SqliteJobHistoryRepository.cs`, `Data/SqliteJobHistoryDbContext.cs` |
@@ -54,17 +54,34 @@ Clean Architecture with 10 projects. Dependency flow: Console/Worker → Applica
 - **Job history provider is config-selectable** via `DataConnection:Provider`: `sqlite` (default) | `postgres` | `json`.
 - **All persistence config in one section** (`DataConnection`): `Provider`, `ConnectionString`, `FilePath`.
 - **`InteractivePrompt` config** controls unrecognized form behavior: `true` (Console) pauses for user input, `false` (Worker) skips.
-- **Selectors centralized** in `Infra/Constants/Selectors.cs` — update here when LinkedIn changes DOM.
+- **Selectors centralized** in `Infra/Constants/Selectors.cs` — update here when LinkedIn changes DOM. Generic employer-site form selectors live in the nested `Selectors.ExternalForm` class.
+- **`ApplicationMode` config** (`JobSearch:ApplicationMode`) selects which postings are pursued: `EasyApplyOnly` (default) | `ExternalOnly` | `Both`. It drives the `f_AL` search filter, the per-posting routing decision, and the headless guard.
+- **External modes require a visible browser.** `ExternalOnly` and `Both` combined with `Browser:Headless=true` throw at startup in `Initializer.RegisterServices()`, before Playwright launches. The Docker worker runs headless, so it must stay on `EasyApplyOnly`.
+- **Apply-kind classification uses button text, not the button class.** `.jobs-apply-button` is present on both Easy Apply and external postings; only the rendered text (`Candidatura simplificada`) distinguishes them.
+- **`FormFieldFiller` is shared** by the Easy Apply modal and employer sites, governed by an `InteractionPolicy`: `Full` may activate buttons, `FillOnly` may not. External applications are never submitted — the human does that.
 
 ### DI Lifetimes
 
 - **Singleton:** `ChatGptService`, `BrowserService`, `JsonJobHistoryRepository`
-- **Transient:** LinkedIn services (`Auth`, `Search`, `Apply`), `JobAnalyzerService`
+- **Transient:** LinkedIn services (`Auth`, `Search`, `Apply`, `ExternalApply`), `JobAnalyzerService`, `JobRoutingService`
 - **Scoped:** `PostgresJobHistoryRepository`, `SqliteJobHistoryRepository` (per-scope DbContext)
 
 ## Configuration
 
 All settings use `IOptions<T>` pattern. Section names: `LinkedIn`, `OpenAI`, `JobSearch`, `Browser`, `DataConnection`, `Resume`. All persistence-related settings are consolidated under `DataConnection`:
+
+Application-mode and tab settings (validated at startup in `Initializer.RegisterServices()`):
+
+```json
+"JobSearch": {
+  "ApplicationMode": "EasyApplyOnly",  // EasyApplyOnly | ExternalOnly | Both
+  "ExternalAssistedFill": true         // fill fields on employer sites
+},
+"Browser": {
+  "MaxOpenTabs": 5                     // ceiling on open assisted-fill tabs; reaching it pauses
+}
+```
+
 
 ```json
 "DataConnection": {

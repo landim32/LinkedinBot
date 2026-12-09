@@ -11,12 +11,18 @@ namespace LinkedinBot.Infra.AppServices;
 public class LinkedInSearchAppService : ILinkedInSearchAppService
 {
     private readonly JobSearchSettings _settings;
+    private readonly ApplicationMode _mode;
     private readonly ILogger<LinkedInSearchAppService> _logger;
 
     public LinkedInSearchAppService(IOptions<JobSearchSettings> settings, ILogger<LinkedInSearchAppService> logger)
     {
         _settings = settings.Value;
         _logger = logger;
+
+        // Already validated at startup by Initializer; fall back to the safe default here.
+        _mode = Enum.TryParse<ApplicationMode>(_settings.ApplicationMode, ignoreCase: true, out var mode)
+            ? mode
+            : ApplicationMode.EasyApplyOnly;
     }
 
     public async Task<List<JobListing>> CollectJobsAsync(IPage page)
@@ -242,15 +248,14 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
             if (string.IsNullOrWhiteSpace(title))
                 return null;
 
-            var easyApplyButton = page.Locator(Selectors.EasyApplyButton);
-            var isEasyApply = await easyApplyButton.CountAsync() > 0;
-
             var alreadyApplied = page.Locator(Selectors.AlreadyApplied);
             if (await alreadyApplied.CountAsync() > 0)
             {
                 _logger.LogDebug("Skipping already applied job: {Title}", title);
                 return null;
             }
+
+            var kind = await ClassifyApplyKindAsync(page);
 
             return new JobListing
             {
@@ -259,13 +264,50 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
                 Location = location.Trim(),
                 Description = description.Trim(),
                 JobUrl = jobUrl,
-                IsEasyApply = isEasyApply
+                Kind = kind
             };
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error scraping job details at {Url}", jobUrl);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Distinguishes Easy Apply from external postings by the apply button's rendered text.
+    /// The ".jobs-apply-button" class alone cannot do this — LinkedIn puts it on both kinds, which
+    /// previously caused every external posting to be misclassified as Easy Apply.
+    /// </summary>
+    private async Task<ApplyKind> ClassifyApplyKindAsync(IPage page)
+    {
+        try
+        {
+            var applyButton = page.Locator(Selectors.EasyApplyButton);
+            if (await applyButton.CountAsync() == 0)
+            {
+                _logger.LogDebug("No apply button found; classified as {Kind}", ApplyKind.None);
+                return ApplyKind.None;
+            }
+
+            var buttonText = (await applyButton.First.InnerTextAsync()).Trim();
+
+            if (buttonText.Contains(Selectors.EasyApplyButtonText, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogDebug("Apply button text '{Text}' → {Kind}", buttonText, ApplyKind.EasyApply);
+                return ApplyKind.EasyApply;
+            }
+
+            var hasExternalIcon = await applyButton.First.Locator(Selectors.ExternalApplyIcon).CountAsync() > 0;
+            _logger.LogDebug("Apply button text '{Text}' (external icon: {Icon}) → {Kind}",
+                buttonText, hasExternalIcon, ApplyKind.External);
+
+            return ApplyKind.External;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not classify apply kind; treating posting as not pursuable");
+            return ApplyKind.None;
         }
     }
 
@@ -301,8 +343,12 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
             $"f_WT={_settings.RemoteFilter}"
         };
 
-        if (_settings.EasyApply)
+        // The "Cadastro Simplificado" restriction only belongs in EasyApplyOnly mode; the other
+        // modes need non-Easy-Apply postings to appear in the results at all.
+        if (_mode == ApplicationMode.EasyApplyOnly)
             queryParams.Add("f_AL=true");
+        else
+            _logger.LogInformation("Easy Apply search filter omitted (mode: {Mode})", _mode);
 
         return $"{baseUrl}?{string.Join("&", queryParams)}";
     }
