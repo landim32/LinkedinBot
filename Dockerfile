@@ -15,6 +15,8 @@ COPY LinkedinBot.Infra.Postgres/LinkedinBot.Infra.Postgres.csproj LinkedinBot.In
 COPY LinkedinBot.Infra.Sqlite/LinkedinBot.Infra.Sqlite.csproj LinkedinBot.Infra.Sqlite/
 COPY LinkedinBot.Console/LinkedinBot.Console.csproj LinkedinBot.Console/
 COPY LinkedinBot.Worker/LinkedinBot.Worker.csproj LinkedinBot.Worker/
+COPY LinkedinBot.Domain.Saas/LinkedinBot.Domain.Saas.csproj LinkedinBot.Domain.Saas/
+COPY LinkedinBot.Infra.Saas/LinkedinBot.Infra.Saas.csproj LinkedinBot.Infra.Saas/
 COPY LinkedinBot.Api/LinkedinBot.Api.csproj LinkedinBot.Api/
 COPY LinkedinBot.Tests/LinkedinBot.Tests.csproj LinkedinBot.Tests/
 COPY LinkedinBot.ApiTests/LinkedinBot.ApiTests.csproj LinkedinBot.ApiTests/
