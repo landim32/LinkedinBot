@@ -13,21 +13,34 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     private readonly IChatGptService _chatGptService;
     private readonly ILogger<LinkedInApplyAppService> _logger;
     private readonly int _maxFormSteps;
+    private readonly string _resumePdfPath;
+    private bool _resumeUploaded;
+    private string? _diagDir;
+    private int _diagSeq;
 
     public LinkedInApplyAppService(
         IChatGptService chatGptService,
         IOptions<JobSearchSettings> settings,
+        IOptions<ResumeSettings> resumeSettings,
         ILogger<LinkedInApplyAppService> logger)
     {
         _chatGptService = chatGptService;
         _maxFormSteps = settings.Value.MaxFormSteps;
+        _resumePdfPath = string.IsNullOrWhiteSpace(resumeSettings.Value.PdfPath)
+            ? string.Empty
+            : Path.GetFullPath(resumeSettings.Value.PdfPath);
         _logger = logger;
     }
 
     public async Task<bool> ApplyToJobAsync(IPage page, JobListing job, Func<int, bool>? onUnrecognizedAction = null)
     {
+        StartDiagnostics(job);
+        _resumeUploaded = false;
+
         try
         {
+            await SaveDiagnosticAsync(page, "before-click");
+
             if (!await ClickEasyApplyButtonAsync(page))
             {
                 _logger.LogWarning("Could not find Easy Apply button for: {Title}", job.Title);
@@ -36,8 +49,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
             // Handle safety reminder dialog if it appears
             await DismissSafetyReminderAsync(page);
+            await SaveDiagnosticAsync(page, "after-click");
 
-            var modal = page.Locator(Selectors.ModalDialog);
+            var modal = page.Locator(Selectors.ModalDialog).First;
             await modal.WaitForAsync(new LocatorWaitForOptions
             {
                 State = WaitForSelectorState.Visible,
@@ -52,7 +66,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                 await Task.Delay(Random.Shared.Next(1000, 2000));
 
+                await SaveDiagnosticAsync(page, $"step{step + 1}-before-fill");
                 await FillCurrentStepAsync(page, modal);
+                await SaveDiagnosticAsync(page, $"step{step + 1}-after-fill");
 
                 // Check for validation errors before attempting to advance
                 if (await HasValidationErrorsAsync(modal))
@@ -74,25 +90,28 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                     case FormAction.Review:
                         _logger.LogInformation("Clicking Review...");
-                        await ClickButtonByTextAsync(modal, Selectors.ReviewButtonText);
+                        await ClickButtonByTextAsync(modal, Selectors.ReviewButtonTexts);
                         await Task.Delay(1500);
                         break;
 
                     case FormAction.Next:
                         _logger.LogInformation("Clicking Next (step {Step})...", step + 1);
+                        var snapshotBeforeNext = await GetStepSnapshotAsync(modal);
                         await ClickButtonByTextAsync(modal, Selectors.NextButtonText);
                         await Task.Delay(1500);
 
-                        if (await HasValidationErrorsAsync(modal))
+                        if (await HasValidationErrorsAsync(modal) || await IsStuckOnSameStepAsync(modal, snapshotBeforeNext))
                         {
                             _logger.LogWarning("Validation errors found at step {Step}. Attempting to fix...", step + 1);
                             await Task.Delay(1000);
+                            await SaveDiagnosticAsync(page, $"step{step + 1}-validation");
                             await FillCurrentStepAsync(page, modal);
                             await ClickButtonByTextAsync(modal, Selectors.NextButtonText);
                             await Task.Delay(1500);
 
-                            if (await HasValidationErrorsAsync(modal))
+                            if (await HasValidationErrorsAsync(modal) || await IsStuckOnSameStepAsync(modal, snapshotBeforeNext))
                             {
+                                await SaveDiagnosticAsync(page, $"step{step + 1}-stuck");
                                 _logger.LogError("Could not resolve validation errors. Aborting application.");
                                 await DismissModalAsync(page, modal);
                                 return false;
@@ -156,7 +175,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                             case FormAction.Review:
                                 _logger.LogInformation("Clicking Review...");
-                                await ClickButtonByTextAsync(modal, Selectors.ReviewButtonText);
+                                await ClickButtonByTextAsync(modal, Selectors.ReviewButtonTexts);
                                 await Task.Delay(1500);
                                 break;
 
@@ -197,10 +216,11 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error during Easy Apply for: {Title}", job.Title);
+            await SaveDiagnosticAsync(page, "error");
 
             try
             {
-                var modal = page.Locator(Selectors.ModalDialog);
+                var modal = page.Locator(Selectors.ModalDialog).First;
                 if (await modal.IsVisibleAsync())
                     await DismissModalAsync(page, modal);
             }
@@ -213,6 +233,60 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
     }
 
+    // ---------- Diagnostics: saves screenshot + HTML + page info per Easy Apply step under ./debug ----------
+
+    private void StartDiagnostics(JobListing job)
+    {
+        var slug = new string((job.Title ?? "job").Where(char.IsLetterOrDigit).Take(40).ToArray());
+        _diagDir = Path.GetFullPath(Path.Combine("debug", $"apply-{DateTime.Now:yyyyMMdd-HHmmss}-{slug}"));
+        _diagSeq = 0;
+        Directory.CreateDirectory(_diagDir);
+        _logger.LogInformation("[diag] Saving Easy Apply diagnostics to {Dir}", _diagDir);
+    }
+
+    private async Task SaveDiagnosticAsync(IPage page, string label)
+    {
+        if (_diagDir is null) return;
+        try
+        {
+            var name = Path.Combine(_diagDir, $"{++_diagSeq:00}-{label}");
+            await page.ScreenshotAsync(new PageScreenshotOptions { Path = name + ".png", FullPage = false });
+            await File.WriteAllTextAsync(name + ".html", await page.ContentAsync());
+
+            var info = new System.Text.StringBuilder();
+            info.AppendLine($"URL: {page.Url}");
+            info.AppendLine($"Title: {await page.TitleAsync()}");
+            info.AppendLine($"Open tabs: {page.Context.Pages.Count}");
+            foreach (var p in page.Context.Pages) info.AppendLine($"  - {p.Url}");
+            var dialogs = page.Locator("[role='dialog'], dialog, [aria-modal='true']");
+            var count = await dialogs.CountAsync();
+            info.AppendLine($"Dialog-like elements: {count}");
+            for (var i = 0; i < count; i++)
+            {
+                var d = dialogs.Nth(i);
+                info.AppendLine($"  [{i}] visible={await d.IsVisibleAsync()} " +
+                    $"tag={await d.EvaluateAsync<string>("e => e.tagName")} " +
+                    $"aria-label={await d.GetAttributeAsync("aria-label")} " +
+                    $"class={await d.GetAttributeAsync("class")}");
+            }
+            await File.WriteAllTextAsync(name + ".txt", info.ToString());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[diag] Could not save diagnostic '{Label}'", label);
+        }
+    }
+
+    private async Task LogClickTargetAsync(ILocator target, string how)
+    {
+        try
+        {
+            var html = await target.EvaluateAsync<string>("e => e.outerHTML.substring(0, 400)");
+            _logger.LogInformation("[diag] Clicking Easy Apply via {How}: {Html}", how, html);
+        }
+        catch { /* diagnostics only */ }
+    }
+
     private async Task<bool> ClickEasyApplyButtonAsync(IPage page)
     {
         try
@@ -220,6 +294,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             var button = page.Locator(Selectors.EasyApplyButton);
             if (await button.CountAsync() > 0 && await button.First.IsVisibleAsync())
             {
+                await LogClickTargetAsync(button.First, "selector");
                 await button.First.ClickAsync();
                 return true;
             }
@@ -228,6 +303,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 new PageGetByRoleOptions { Name = Selectors.EasyApplyButtonText });
             if (await buttonByText.CountAsync() > 0)
             {
+                _logger.LogInformation("[diag] {Count} button(s) match text '{Text}'",
+                    await buttonByText.CountAsync(), Selectors.EasyApplyButtonText);
+                await LogClickTargetAsync(buttonByText.First, "role-text fallback");
                 await buttonByText.First.ClickAsync();
                 return true;
             }
@@ -243,6 +321,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
     private async Task FillCurrentStepAsync(IPage page, ILocator modal)
     {
+        await UploadResumeIfRequestedAsync(page, modal);
         await FillTextInputsAsync(modal);
         await FillTextareasAsync(modal);
         await FillSelectsAsync(modal);
@@ -489,8 +568,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         if (await FindButtonBySpanTextAsync(modal, Selectors.SubmitButtonText) is not null)
             return FormAction.Submit;
 
-        if (await FindButtonBySpanTextAsync(modal, Selectors.ReviewButtonText) is not null)
-            return FormAction.Review;
+        foreach (var reviewText in Selectors.ReviewButtonTexts)
+            if (await FindButtonBySpanTextAsync(modal, reviewText) is not null)
+                return FormAction.Review;
 
         if (await FindButtonBySpanTextAsync(modal, Selectors.NextButtonText) is not null)
             return FormAction.Next;
@@ -498,28 +578,117 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         return FormAction.Unknown;
     }
 
-    private async Task ClickButtonByTextAsync(ILocator modal, string buttonText)
+    private async Task ClickButtonByTextAsync(ILocator modal, params string[] buttonTexts)
     {
-        var button = await FindButtonBySpanTextAsync(modal, buttonText);
-        if (button is not null)
+        foreach (var buttonText in buttonTexts)
         {
-            await button.ClickAsync();
-            return;
+            var button = await FindButtonBySpanTextAsync(modal, buttonText);
+            if (button is not null)
+            {
+                await button.ClickAsync();
+                return;
+            }
         }
 
         // Fallback: GetByRole
         var roleButton = modal.GetByRole(AriaRole.Button,
-            new LocatorGetByRoleOptions { Name = buttonText });
+            new LocatorGetByRoleOptions { Name = buttonTexts[0] });
         await roleButton.First.ClickAsync();
     }
 
     private static async Task<ILocator?> FindButtonBySpanTextAsync(ILocator container, string text)
     {
+        // Legacy layout: text inside span.artdeco-button__text
         var button = container.Locator($"button:has(span.artdeco-button__text:text-is('{text}'))");
         if (await button.CountAsync() > 0 && await button.First.IsVisibleAsync())
             return button.First;
 
+        // Modern layout: plain <button> whose accessible name is the text
+        var roleButton = container.GetByRole(AriaRole.Button,
+            new LocatorGetByRoleOptions { Name = text, Exact = true });
+        if (await roleButton.CountAsync() > 0 && await roleButton.First.IsVisibleAsync())
+            return roleButton.First;
+
         return null;
+    }
+
+    /// <summary>
+    /// Modern Easy Apply has no "Upload" file input in the DOM: the "Carregar currículo" button opens a
+    /// native file chooser, which Playwright intercepts so the configured PDF can be supplied.
+    /// </summary>
+    private async Task UploadResumeIfRequestedAsync(IPage page, ILocator modal)
+    {
+        if (_resumeUploaded)
+            return;
+
+        var uploadButton = modal.GetByRole(AriaRole.Button,
+            new LocatorGetByRoleOptions { Name = Selectors.UploadResumeButtonText });
+        var fileInput = modal.Locator("input[type='file']");
+
+        var hasButton = await uploadButton.CountAsync() > 0 && await uploadButton.First.IsVisibleAsync();
+        var hasInput = await fileInput.CountAsync() > 0;
+        if (!hasButton && !hasInput)
+            return;
+
+        if (string.IsNullOrEmpty(_resumePdfPath) || !File.Exists(_resumePdfPath))
+        {
+            _logger.LogWarning("Resume upload requested but Resume:PdfPath is not configured or file not found: '{Path}'",
+                _resumePdfPath);
+            return;
+        }
+
+        try
+        {
+            if (hasInput)
+            {
+                await fileInput.First.SetInputFilesAsync(_resumePdfPath);
+            }
+            else
+            {
+                var chooser = await page.RunAndWaitForFileChooserAsync(
+                    async () => await uploadButton.First.ClickAsync(),
+                    new PageRunAndWaitForFileChooserOptions { Timeout = 10000 });
+                await chooser.SetFilesAsync(_resumePdfPath);
+            }
+
+            _resumeUploaded = true;
+            _logger.LogInformation("Uploaded resume: {Path}", _resumePdfPath);
+            await Task.Delay(3000); // let LinkedIn process the upload
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to upload resume {Path}", _resumePdfPath);
+        }
+    }
+
+    /// <summary>Text of the modal (includes the "X de Y páginas" progress) used to detect a step that did not advance.</summary>
+    private static async Task<string> GetStepSnapshotAsync(ILocator modal)
+    {
+        try { return (await modal.InnerTextAsync()).Trim(); }
+        catch { return string.Empty; }
+    }
+
+    private async Task<bool> IsStuckOnSameStepAsync(ILocator modal, string snapshotBefore)
+    {
+        if (string.IsNullOrEmpty(snapshotBefore))
+            return false;
+
+        var now = await GetStepSnapshotAsync(modal);
+        var progress = new System.Text.RegularExpressions.Regex(@"\d+\s+de\s+\d+\s+páginas");
+        var before = progress.Match(snapshotBefore);
+        var after = progress.Match(now);
+
+        var stuck = before.Success && after.Success
+            ? before.Value == after.Value
+            : now.StartsWith(snapshotBefore, StringComparison.Ordinal); // same content, maybe plus an error line
+
+        if (stuck)
+        {
+            var extra = now.Length > snapshotBefore.Length ? now[snapshotBefore.Length..].Trim() : string.Empty;
+            _logger.LogWarning("Step did not advance after clicking Next. {Info}",
+                string.IsNullOrEmpty(extra) ? "" : $"New text: {extra}");
+        }
+        return stuck;
     }
 
     private async Task<bool> HasValidationErrorsAsync(ILocator modal)
@@ -587,7 +756,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 _logger.LogInformation("Dismissed success dialog");
             }
 
-            var closeButton = page.Locator("[role='dialog'] button[aria-label='Dismiss'], [role='dialog'] button[aria-label='Dispensar']");
+            var closeButton = page.Locator(
+                "[role='dialog'] button[aria-label='Dismiss'], [role='dialog'] button[aria-label='Dispensar'], " +
+                "dialog[open] button[aria-label='Dismiss'], dialog[open] button[aria-label='Dispensar'], dialog[open] button[aria-label='Fechar']");
             if (await closeButton.CountAsync() > 0 && await closeButton.First.IsVisibleAsync())
             {
                 await closeButton.First.ClickAsync();
@@ -612,7 +783,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
             else
             {
-                var closeButton = modal.Locator("button[aria-label='Dismiss'], button[aria-label='Dispensar']");
+                var closeButton = modal.Locator("button[aria-label='Dismiss'], button[aria-label='Dispensar'], button[aria-label='Fechar']");
                 if (await closeButton.CountAsync() > 0)
                     await closeButton.First.ClickAsync();
             }

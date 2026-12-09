@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Web;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Constants;
@@ -30,11 +31,27 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
             Timeout = 30000
         });
 
-        await page.WaitForSelectorAsync(Selectors.JobCardContainer, new PageWaitForSelectorOptions
+        try
         {
-            Timeout = 15000,
-            State = WaitForSelectorState.Visible
-        });
+            await page.WaitForSelectorAsync(Selectors.JobCardContainer, new PageWaitForSelectorOptions
+            {
+                Timeout = 15000,
+                State = WaitForSelectorState.Visible
+            });
+        }
+        catch (TimeoutException)
+        {
+            var screenshotPath = Path.GetFullPath(
+                Path.Combine("debug", $"no-job-cards-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
+            Directory.CreateDirectory(Path.GetDirectoryName(screenshotPath)!);
+            await page.ScreenshotAsync(new PageScreenshotOptions { Path = screenshotPath, FullPage = true });
+            await File.WriteAllTextAsync(Path.ChangeExtension(screenshotPath, ".html"), await page.ContentAsync());
+
+            _logger.LogWarning(
+                "No job cards found on the search page. Current URL: {Url} | Title: {Title} | Screenshot: {Screenshot}",
+                page.Url, await page.TitleAsync(), screenshotPath);
+            return new List<JobListing>();
+        }
 
         await Task.Delay(2000);
 
@@ -66,12 +83,10 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
     {
         var jobs = new List<JobListing>();
 
-        // Wait for page to fully load
         _logger.LogInformation("Waiting for job list to load...");
         await Task.Delay(3000);
 
-        // Scroll the job list container to load all lazy-loaded cards
-        await ScrollJobListToBottomAsync(page);
+        await LoadAllJobCardsAsync(page);
 
         var jobCards = page.Locator(Selectors.JobCardContainer);
         var count = await jobCards.CountAsync();
@@ -82,23 +97,23 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
             try
             {
                 var card = jobCards.Nth(i);
+                var componentKey = await card.GetAttributeAsync("componentkey") ?? string.Empty;
+                var jobId = componentKey.Replace(Selectors.JobCardComponentKeyPrefix, string.Empty);
+                if (string.IsNullOrWhiteSpace(jobId))
+                    continue;
+
+                var jobUrl = $"https://www.linkedin.com/jobs/view/{jobId}/";
+                if (!processedUrls.Add(jobUrl))
+                    continue;
 
                 await card.ScrollIntoViewIfNeededAsync();
                 await card.ClickAsync();
+
+                // Wait until the detail panel shows this job
+                await page.WaitForSelectorAsync(
+                    $"{Selectors.JobDetailsPanel} a[href*='/jobs/view/{jobId}/']",
+                    new PageWaitForSelectorOptions { Timeout = 10000, State = WaitForSelectorState.Attached });
                 await Task.Delay(Random.Shared.Next(1500, 3000));
-
-                await page.WaitForSelectorAsync(Selectors.JobDescription, new PageWaitForSelectorOptions
-                {
-                    Timeout = 10000,
-                    State = WaitForSelectorState.Visible
-                });
-
-                var jobUrl = page.Url;
-
-                if (processedUrls.Contains(jobUrl))
-                    continue;
-
-                processedUrls.Add(jobUrl);
 
                 var job = await ScrapeJobDetailsAsync(page, jobUrl);
                 if (job is not null)
@@ -116,150 +131,83 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         return jobs;
     }
 
-    private async Task ScrollJobListToBottomAsync(IPage page)
+    private async Task LoadAllJobCardsAsync(IPage page)
     {
-        // LinkedIn uses occlusion: the <ul> contains ALL <li> items for the page,
-        // but only the visible ones have rendered content (.job-card-container--clickable).
-        // We need to find the actual scrollable element and scroll it to force rendering.
+        // The results list may lazy-load cards as it scrolls: keep scrolling the last
+        // card into view until the count stops growing.
+        var cards = page.Locator(Selectors.JobCardContainer);
+        var previous = -1;
 
-        var scaffoldList = page.Locator(Selectors.ScaffoldLayoutList);
-        if (await scaffoldList.CountAsync() == 0)
+        for (var round = 0; round < 15; round++)
         {
-            _logger.LogWarning("scaffold-layout__list not found");
-            return;
-        }
-
-        // Count total <li> items (rendered + occluded)
-        var totalListItems = await scaffoldList.Locator("li.scaffold-layout__list-item").CountAsync();
-        _logger.LogInformation("Total list items on page (rendered + occluded): {Total}", totalListItems);
-
-        // Find the actual scrollable element by walking up from scaffold-layout__list
-        // and checking each element + its children for scrollability
-        var scrollableHandle = await page.EvaluateHandleAsync(@"() => {
-            // Start from scaffold-layout__list and walk up to find scrollable ancestor
-            const scaffoldList = document.querySelector('.scaffold-layout__list');
-            if (!scaffoldList) return null;
-
-            // Check if an element is scrollable
-            function isScrollable(el) {
-                const style = window.getComputedStyle(el);
-                const overflowY = style.overflowY;
-                const isOverflow = overflowY === 'auto' || overflowY === 'scroll';
-                return isOverflow && el.scrollHeight > el.clientHeight;
-            }
-
-            // First check scaffold-layout__list itself
-            if (isScrollable(scaffoldList)) return scaffoldList;
-
-            // Check all children of scaffold-layout__list
-            for (const child of scaffoldList.querySelectorAll('*')) {
-                if (isScrollable(child)) return child;
-            }
-
-            // Walk up from scaffold-layout__list
-            let el = scaffoldList.parentElement;
-            while (el && el !== document.body) {
-                if (isScrollable(el)) return el;
-                el = el.parentElement;
-            }
-
-            // Fallback: return scaffold-layout__list itself
-            return scaffoldList;
-        }");
-
-        var scrollable = scrollableHandle.AsElement();
-
-        // Log which element was found
-        var scrollInfo = await page.EvaluateAsync<string>(@"(el) => {
-            const tag = el.tagName.toLowerCase();
-            const cls = el.className.toString().substring(0, 80);
-            const style = window.getComputedStyle(el);
-            return `${tag}.${cls} | overflow-y=${style.overflowY} | scrollHeight=${el.scrollHeight} clientHeight=${el.clientHeight} scrollTop=${el.scrollTop}`;
-        }", scrollable);
-        _logger.LogInformation("Scrollable element found: {Info}", scrollInfo);
-
-        // Now scroll this element
-        var previousCardCount = 0;
-        var noChangeRounds = 0;
-        const int maxNoChangeRounds = 5;
-
-        for (var scrollStep = 0; scrollStep < 80; scrollStep++)
-        {
-            var currentCardCount = await page.Locator(Selectors.JobCardContainer).CountAsync();
-
-            _logger.LogInformation("Scroll step {Step}: {Cards}/{Total} cards rendered",
-                scrollStep + 1, currentCardCount, totalListItems);
-
-            if (currentCardCount >= totalListItems)
-            {
-                _logger.LogInformation("All {Count} cards rendered successfully", currentCardCount);
+            var current = await cards.CountAsync();
+            if (current == previous || current == 0)
                 break;
-            }
 
-            // Scroll down
-            await page.EvaluateAsync("el => el.scrollBy(0, 400)", scrollable);
+            previous = current;
+            await cards.Nth(current - 1).ScrollIntoViewIfNeededAsync();
             await Task.Delay(1200);
-
-            // Log scroll position
-            var scrollPos = await page.EvaluateAsync<string>(
-                "el => `scrollTop=${el.scrollTop} scrollHeight=${el.scrollHeight} clientHeight=${el.clientHeight}`",
-                scrollable);
-            _logger.LogInformation("Scroll position: {Pos}", scrollPos);
-
-            if (currentCardCount == previousCardCount)
-            {
-                noChangeRounds++;
-                if (noChangeRounds >= maxNoChangeRounds)
-                {
-                    _logger.LogInformation(
-                        "No new cards after {Rounds} rounds, rendered {Cards}/{Total}",
-                        maxNoChangeRounds, currentCardCount, totalListItems);
-                    break;
-                }
-            }
-            else
-            {
-                noChangeRounds = 0;
-            }
-
-            previousCardCount = currentCardCount;
         }
 
-        // Scroll back to top
-        await page.EvaluateAsync("el => el.scrollTop = 0", scrollable);
-        await Task.Delay(1000);
+        if (previous > 0)
+            await cards.First.ScrollIntoViewIfNeededAsync();
     }
 
     private async Task<JobListing?> ScrapeJobDetailsAsync(IPage page, string jobUrl)
     {
         try
         {
-            var title = await GetTextSafeAsync(page, Selectors.JobTitle);
-            var company = await GetTextSafeAsync(page, Selectors.CompanyName);
-            var description = await GetTextSafeAsync(page, Selectors.JobDescription);
-            var location = await GetTextSafeAsync(page, Selectors.JobLocation);
+            var details = await page.EvaluateAsync<JobPanelDetails?>(@"(sel) => {
+                const panel = document.querySelector(sel.panel);
+                if (!panel) return null;
+                const text = el => (el?.innerText ?? '').trim();
 
-            if (string.IsNullOrWhiteSpace(title))
+                const titleLink = panel.querySelector(sel.title);
+                const titleP = titleLink?.closest('p');
+
+                // Location is the first '·'-separated line after the title, e.g. 'Brasil · há 2 dias · ...'
+                let location = '';
+                for (const p of panel.querySelectorAll('p')) {
+                    if (titleP && !(titleP.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+                    const t = text(p);
+                    if (t.includes('·')) { location = t.split('·')[0].trim(); break; }
+                }
+
+                return {
+                    title: text(titleLink),
+                    company: text(panel.querySelector(sel.company)),
+                    location,
+                    description: text(panel.querySelector(sel.description)),
+                    isEasyApply: !!panel.querySelector(sel.easyApply),
+                    alreadyApplied: (panel.innerText ?? '').includes(sel.applied)
+                };
+            }", new
+            {
+                panel = Selectors.JobDetailsPanel,
+                title = Selectors.JobTitleLink,
+                company = Selectors.CompanyLink,
+                description = Selectors.JobDescription,
+                easyApply = Selectors.EasyApplyButton,
+                applied = Selectors.AlreadyAppliedText
+            });
+
+            if (details is null || string.IsNullOrWhiteSpace(details.Title))
                 return null;
 
-            var easyApplyButton = page.Locator(Selectors.EasyApplyButton);
-            var isEasyApply = await easyApplyButton.CountAsync() > 0;
-
-            var alreadyApplied = page.Locator(Selectors.AlreadyApplied);
-            if (await alreadyApplied.CountAsync() > 0)
+            if (details.AlreadyApplied)
             {
-                _logger.LogDebug("Skipping already applied job: {Title}", title);
+                _logger.LogDebug("Skipping already applied job: {Title}", details.Title);
                 return null;
             }
 
             return new JobListing
             {
-                Title = title.Trim(),
-                Company = company.Trim(),
-                Location = location.Trim(),
-                Description = description.Trim(),
+                Title = details.Title,
+                Company = details.Company,
+                Location = details.Location,
+                Description = details.Description,
                 JobUrl = jobUrl,
-                IsEasyApply = isEasyApply
+                IsEasyApply = details.IsEasyApply
             };
         }
         catch (Exception ex)
@@ -269,14 +217,24 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         }
     }
 
+    private class JobPanelDetails
+    {
+        [JsonPropertyName("title")] public string Title { get; set; } = string.Empty;
+        [JsonPropertyName("company")] public string Company { get; set; } = string.Empty;
+        [JsonPropertyName("location")] public string Location { get; set; } = string.Empty;
+        [JsonPropertyName("description")] public string Description { get; set; } = string.Empty;
+        [JsonPropertyName("isEasyApply")] public bool IsEasyApply { get; set; }
+        [JsonPropertyName("alreadyApplied")] public bool AlreadyApplied { get; set; }
+    }
+
     private async Task<bool> GoToNextPageAsync(IPage page, int currentPage)
     {
         try
         {
-            var nextPageButton = page.Locator($"button[aria-label='Page {currentPage + 1}']");
+            var nextPageButton = page.Locator(string.Format(Selectors.PaginationPageButtonFormat, currentPage + 1));
             if (await nextPageButton.CountAsync() > 0)
             {
-                await nextPageButton.ClickAsync();
+                await nextPageButton.First.ClickAsync();
                 await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
                 return true;
             }
@@ -338,21 +296,5 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         {
             _logger.LogWarning(ex, "Failed to dismiss job at {Url}", jobUrl);
         }
-    }
-
-    private static async Task<string> GetTextSafeAsync(IPage page, string selector)
-    {
-        try
-        {
-            var element = page.Locator(selector).First;
-            if (await element.CountAsync() > 0)
-                return await element.InnerTextAsync();
-        }
-        catch
-        {
-            // Element not found or not visible
-        }
-
-        return string.Empty;
     }
 }

@@ -1,8 +1,10 @@
+using System.ClientModel;
 using System.Text.Json;
 using LinkedinBot.Domain.Services.Interfaces;
 using LinkedinBot.DTO.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using OpenAI;
 using OpenAI.Chat;
 
 namespace LinkedinBot.Infra.AppServices;
@@ -24,12 +26,18 @@ public class ChatGptAppService : IChatGptService
         _salaryExpectation = jobSearchSettings.Value.SalaryExpectation;
         var settings = openAiSettings.Value;
 
-        _client = new ChatClient(model: settings.Model, apiKey: settings.ApiKey);
+        // Endpoint allows any OpenAI-compatible provider (e.g. Qwen); empty uses the official OpenAI API.
+        var options = new OpenAIClientOptions();
+        if (!string.IsNullOrWhiteSpace(settings.Endpoint))
+            options.Endpoint = new Uri(settings.Endpoint);
+
+        _client = new ChatClient(settings.Model, new ApiKeyCredential(settings.ApiKey), options);
 
         var resumePath = Path.GetFullPath(resumeSettings.Value.MarkdownPath);
         _resumeContent = File.ReadAllText(resumePath);
 
-        _logger.LogInformation("ChatGPT service initialized with model {Model}", settings.Model);
+        _logger.LogInformation("ChatGPT service initialized with model {Model} at {Endpoint}", settings.Model,
+            string.IsNullOrWhiteSpace(settings.Endpoint) ? "api.openai.com" : settings.Endpoint);
     }
 
     public async Task<CompatibilityResult> AnalyzeJobCompatibilityAsync(JobListing job)
@@ -41,11 +49,12 @@ public class ChatGptAppService : IChatGptService
             determine if the candidate is a good fit for the position.
 
             Consider:
-            - Required skills vs candidate's skills
-            - Experience level match
-            - Technology stack alignment
-            - The job should be related to .NET, C#, or backend development
-            - Reject jobs that are primarily Java, Python, or other non-.NET stacks
+            - Required skills vs candidate's skills (only what the resume actually states, at the stated level)
+            - Experience level match: if the resume says the candidate has no professional experience,
+              reject jobs that require prior professional experience or mid/senior seniority
+            - Technology stack alignment with the technologies listed in the resume
+            - The job should match the target roles in the resume's career objective section
+              (if present); reject jobs in unrelated areas
 
             Respond ONLY with valid JSON matching this exact schema (no markdown, no extra text):
             {
@@ -112,12 +121,15 @@ public class ChatGptAppService : IChatGptService
             Rules:
             - If options are provided, reply with EXACTLY one of the provided options (copy it verbatim)
             - If it's a text field, give a brief, professional answer
-            - If asked about years of experience with a technology, give a realistic number based on the resume
+            - Never invent experience, skills, certifications or education that are not in the resume
+            - If asked about years of experience with a technology, base it strictly on the resume;
+              academic study is not professional experience, so answer 0 when the resume shows no professional experience with it
             - If asked about salary expectations, reply with ONLY the integer {_salaryExpectation} (no text, no currency, no dots, no commas — just the number)
             - If asked about availability/start date, say "Imediata" (immediate)
-            - For yes/no questions, answer "Sim" (yes) unless the resume clearly indicates otherwise
+            - For yes/no questions about skills, experience, certifications or education, answer "Sim" (yes) only if the resume supports it; otherwise answer "Não" (no)
+            - For other yes/no questions (e.g. availability, willingness to learn), answer "Sim" (yes) unless the resume clearly indicates otherwise
             - If the field expects a number (numeric input), reply with ONLY a plain integer number — never include text, symbols, currency signs, or letters
-            - If asked for a phone number or "celular", reply with ONLY digits (e.g. 61998752588) — no parentheses, no dashes, no spaces
+            - If asked for a phone number or "celular", reply with ONLY the digits of the phone number in the resume, including the area code (DDD) and without the country code — no parentheses, no dashes, no spaces
             - Reply with ONLY the answer, no explanations or extra text
             """;
 
