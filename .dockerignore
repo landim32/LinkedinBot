@@ -16,3 +16,4 @@ LinkedinBot.Console/appsettings.json
 LinkedinBot.Console/resume.md
 LinkedinBot.Worker/appsettings.json
 LinkedinBot.Worker/resume.md
+LinkedinBot.Api/appsettings.json

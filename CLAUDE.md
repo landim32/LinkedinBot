@@ -21,8 +21,10 @@ stack, convenções, estrutura de pastas e responsabilidades dos agentes.
 dotnet build                                    # Build all projects
 dotnet run --project LinkedinBot.Console        # Run interactive console
 dotnet run --project LinkedinBot.Worker         # Run headless worker
+dotnet run --project LinkedinBot.Api            # Run SaaS HTTP API (see "SaaS" below)
 docker compose up --build                       # Run Worker + Postgres in Docker
 docker compose --profile console up linkedinbot --build  # Run Console in Docker
+docker compose --profile api up --build         # Run SaaS API (+ Postgres + Worker) in Docker
 ```
 
 **Playwright install (Windows):**
@@ -100,6 +102,19 @@ Sensitive files (`appsettings.json`, `resume.md`) are gitignored — only `.exam
 ## Docker
 
 Single parametrized `Dockerfile` with `ARG PROJECT` (defaults to Console). `docker-compose.yml` services: `postgres` (16-alpine), `worker` (auto-migrates on startup), `linkedinbot` (console, optional profile). Worker overrides: `DataConnection__Provider=postgres`, `DataConnection__ConnectionString=...`, `Browser__Headless=true`, `Browser__Channel=chromium`.
+
+## SaaS (LinkedinBot.Api) — additive layer
+
+The SaaS is built **on top of** the local bot without changing it: Console/Worker, their `Initializer.RegisterServices()`, the `Infra.Json/Postgres/Sqlite` projects, their database and migrations stay as in the original bot. SaaS code goes in new projects/files only.
+
+| Project / file | Role |
+|---|---|
+| **Api** | ASP.NET Core host. `Program.cs` — `RegisterServices()` + health check + Swagger; `Extensions/ApiSetup.cs` — controllers + Swagger. `Controllers/` — thin controllers deriving from `LinkedinBotControllerBase` (`Execute` maps `AppException` → HTTP status + `{ message }`), e.g. `VersionController` |
+| **DTO** | Business exceptions in `Exceptions/AppExceptions.cs` |
+
+- **ASP.NET Core dependencies stay in the Api** (Swagger): Console/Worker must keep needing only the .NET runtime.
+
+- **Docker:** service `api` is in the `api` profile (`docker compose --profile api up --build`), so the default `docker compose up` still starts only Postgres + Worker.
 
 ## Versioning
 

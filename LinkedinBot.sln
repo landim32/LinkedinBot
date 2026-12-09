@@ -23,6 +23,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LinkedinBot.Infra.Postgres"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LinkedinBot.Infra.Sqlite", "LinkedinBot.Infra.Sqlite\LinkedinBot.Infra.Sqlite.csproj", "{DBC3548D-6E09-4A18-829C-C5F8D3E10C6F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LinkedinBot.Api", "LinkedinBot.Api\LinkedinBot.Api.csproj", "{624640B9-05F4-416E-A073-167BF9D964A3}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -153,6 +155,18 @@ Global
 		{DBC3548D-6E09-4A18-829C-C5F8D3E10C6F}.Release|x64.Build.0 = Release|Any CPU
 		{DBC3548D-6E09-4A18-829C-C5F8D3E10C6F}.Release|x86.ActiveCfg = Release|Any CPU
 		{DBC3548D-6E09-4A18-829C-C5F8D3E10C6F}.Release|x86.Build.0 = Release|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Debug|x64.Build.0 = Debug|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Debug|x86.Build.0 = Debug|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Release|x64.ActiveCfg = Release|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Release|x64.Build.0 = Release|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Release|x86.ActiveCfg = Release|Any CPU
+		{624640B9-05F4-416E-A073-167BF9D964A3}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
