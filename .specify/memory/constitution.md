@@ -1,46 +1,34 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 1.0.0 → 2.0.0
-Bump rationale: MAJOR. Princípios redefinidos de forma incompatível: o fluxo de camadas passa a
-incluir a camada SaaS (Api, Domain.Saas, Infra.Saas, CloudWorker); o composition root passa a ser o
-projeto Application inteiro (Initializer.cs + SaasInitializer.cs); DTO perde qualquer dependência de
-pacote; testes passam a ser obrigatórios no SaaS; convenções de commit mudam para `fix:` por padrão;
-EF Core sobe de 8.0.11 para 9.x. Documento traduzido para pt-BR (gerado por /generate-constitution).
+Version change: 2.0.0 → 3.0.0
+Bump rationale: MAJOR. Remove o princípio de multi-tenant (o projeto não tem tenants) e redefine o
+tratamento de erros da API. Ambas as mudanças são incompatíveis com a 2.0.0.
 
-Modified principles:
-  - I. Clean Architecture Layering → Princípio I — Camadas da Clean Architecture (+ fluxo SaaS,
-    DTO sem pacotes, bot local independente do SaaS)
-  - II. Dependency Inversion & Centralized Composition → Princípio II (composição em Application,
-    lifetimes de ExternalApply e JobRouting)
-  - III. Configuration-Driven Behavior → Princípio III (+ ApplicationMode, ExternalAssistedFill,
-    MaxOpenTabs, guarda de headless)
-  - IV. Resilient LinkedIn Integration → Princípio IV (+ Selectors.ExternalForm, FormFieldFiller,
-    candidatura externa nunca enviada, navegador isolado por usuário)
-  - V. Observability & Naming Conventions → Princípio V + Convenções de Código (.NET)
+Modified principles / sections:
+  - Multi-Tenant → Isolamento de Dados por Usuário (base única do SaaS, isolamento por `user_id`,
+    usuário sempre da claim `sub`; leitura entre usuários só no dispatcher do CloudWorker)
+  - Tratamento de Erros → exceções de negócio (`AppException`) mapeadas para status HTTP com
+    `{ "message" }`; erro inesperado vira 500 com mensagem genérica, sem `ex.Message`
+  - Autenticação e Segurança → `Jwt:Secret` único (padrão `dotnet-auth`), sem claim `tenant_id`
+  - Variáveis de Ambiente → `SaasDatabase__ConnectionString` e `Jwt__Secret` no lugar de `Tenants__*`
+  - Skills Obrigatórias, Responsabilidades dos Agentes e Checklist → sem `dotnet-multi-tenant`
+  - Nota de Migração → itens 2, 3 e 5 reescritos
 
-Added sections:
-  - Visão Geral do Projeto; Skills Obrigatórias; Regras Gerais; Estrutura do Repositório;
-    Responsabilidades dos Agentes; Backend (Stack, Banco de Dados, Autenticação e Segurança,
-    Multi-Tenant, Variáveis de Ambiente, Tratamento de Erros, Testes, Checklist); Nota de Migração
-
-Removed sections:
-  - Technology & Persistence Constraints e Development Workflow & Quality Gates (conteúdo
-    redistribuído em Backend, Regras Gerais e Checklist)
+Added sections: nenhuma
+Removed sections: Multi-Tenant (substituída por Isolamento de Dados por Usuário)
 
 Templates requiring updates:
-  ✅ .specify/templates/plan-template.md — Constitution Check reescrito para a 2.0.0
-  ✅ .specify/templates/tasks-template.md — testes obrigatórios para mudanças no SaaS
+  ✅ .specify/templates/plan-template.md — gates de Skills e Isolamento/Erros atualizados
+  ✅ .specify/templates/tasks-template.md — revisado, sem mudança necessária
   ✅ .specify/templates/spec-template.md — revisado, sem mudança necessária
-  ✅ CLAUDE.md — seção "Constitution" adicionada (referência)
-  ⚠ CLAUDE.md — seções Architecture/Conventions/Versioning ainda descrevem a 1.0.0 (prefixos
-     feat:/fix:, sem SaaS); corrigir no merge da pilha SaaS
+  ⚠ CLAUDE.md — seções Architecture/Conventions/Versioning ainda descrevem a 1.0.0
   ⚠ README.md — não menciona a camada SaaS
 
 Follow-up TODOs:
   - TODO(deploy): destino de produção não definido.
-  - TODO(tenant): definir o que é um tenant e como o CloudWorker recebe o TenantId.
-  - Nota de Migração: 8 itens de não conformidade nos PRs #28–#36.
+  - Nota de Migração: itens de não conformidade nos PRs #28–#36.
+  - TODO(tenant) resolvido: o projeto não usa tenants.
 -->
 
 # LinkedinBot Constitution
@@ -52,7 +40,7 @@ Follow-up TODOs:
 
 LinkedinBot busca vagas no LinkedIn, avalia a compatibilidade de cada vaga com o currículo usando IA
 e se candidata — automaticamente pelo Easy Apply ou de forma assistida em sites de empregadores
-(o bot preenche, o humano envia). Está evoluindo para um SaaS: uma API HTTP multi-tenant e um
+(o bot preenche, o humano envia). Está evoluindo para um SaaS: uma API HTTP multiusuário e um
 CloudWorker que roda o bot na nuvem por usuário. Os hosts locais (`Console`, `Worker`) continuam
 existindo e funcionando sem o SaaS.
 
@@ -68,7 +56,6 @@ Para implementação de novas entidades e funcionalidades, as seguintes skills *
 |---|---|---|
 | **dotnet-architecture** | Criar/modificar entidades, services, repositories, DTOs, migrations, DI no backend | `/dotnet-architecture` |
 | **dotnet-auth** | Criar/alterar autenticação de usuários (JWT Bearer, cadastro, login, `me`, hash de senha, roles) na API | `/dotnet-auth` |
-| **dotnet-multi-tenant** | Criar/alterar o isolamento por tenant da API e do CloudWorker | `/dotnet-multi-tenant` |
 
 **NÃO** reimplemente esses padrões manualmente — siga as skills.
 
@@ -139,7 +126,7 @@ escopo DEVE declarar que ela está fora do escopo, indicar o agente responsável
 | Agente | Responsabilidade | Pastas |
 |---|---|---|
 | `analyst` | Documentação, README, diagramas Mermaid; especificações e análise de requisitos | `docs/`, `README.md`, `specs/` |
-| `dotnet-developer` | Backend .NET: Clean Architecture, EF Core, migrations, validação, autenticação JWT (`dotnet-auth`), multi-tenant (`dotnet-multi-tenant`), automação Playwright, configuração (classes `IOptions`) | `LinkedinBot.*/` (exceto projetos de teste) |
+| `dotnet-developer` | Backend .NET: Clean Architecture, EF Core, migrations, validação, autenticação JWT (`dotnet-auth`), isolamento de dados por usuário, automação Playwright, configuração (classes `IOptions`) | `LinkedinBot.*/` (exceto projetos de teste) |
 | `qa-developer` | Testes unitários (`LinkedinBot.Tests`) e testes de API (`LinkedinBot.ApiTests`) — só testes | `LinkedinBot.Tests/`, `LinkedinBot.ApiTests/` |
 | `devops-engineer` | Infraestrutura: Dockerfile, ambientes .NET (`dotnet-env`: `appsettings.{Ambiente}.json`, `docker-compose`, `.env`), deploy em produção (TODO(deploy)), pipelines | `deploy/`, `.github/workflows/`, `Dockerfile`, `docker-compose*.yml`, `appsettings.*.json`, `.env.example`, `.env.prod.example` |
 
@@ -301,8 +288,8 @@ Autenticação de usuários **sempre** pela skill `dotnet-auth` — **NÃO** cri
 | Esquema | JWT Bearer (`JwtBearerDefaults.AuthenticationScheme`), HS256 |
 | Header | `Authorization: Bearer {token}` |
 | Expiração | **90 dias** por padrão (`Jwt:ExpirationDays`), configurável por ambiente |
-| Secret | ≥ 32 bytes, **por tenant** (`Tenants:<TenantId>:JwtSecret`, ver Multi-Tenant); a API não sobe sem ele |
-| Claims | `sub` (userId), `email`, `name`, `jti`, `role`, `tenant_id` |
+| Secret | `Jwt:Secret` com ≥ 32 bytes; a API não sobe sem ele |
+| Claims | `sub` (userId), `email`, `name`, `jti`, `role` |
 | Senha | `PasswordHasher` do ASP.NET Core Identity (PBKDF2 com salt) |
 | Endpoints | `POST api/auth/register`, `POST api/auth/login`, `GET api/auth/me` |
 | Usuário logado | `User.GetUserId()` (claim `sub`) — nunca do body/query |
@@ -311,33 +298,36 @@ Autenticação de usuários **sempre** pela skill `dotnet-auth` — **NÃO** cri
 - **NUNCA** logar senha, hash ou token, nem expor connection strings ou secrets em respostas da API.
 - Login inválido devolve sempre a mesma mensagem genérica (não revelar se o email existe).
 - Controllers com dados sensíveis DEVEM ter `[Authorize]`.
-- Dentro de um tenant, todo dado de usuário é lido e gravado filtrando pelo usuário logado.
+- Todo dado de usuário é lido e gravado filtrando pelo usuário logado (ver Isolamento de Dados por Usuário).
 - CORS `AllowAnyOrigin` apenas em Development.
 - A API confia em forwarded headers (`X-Forwarded-For`/`X-Forwarded-Proto`) e expõe `/health`.
 
-### Multi-Tenant
+### Isolamento de Dados por Usuário
 
-Responsável: `dotnet-developer` (skill `dotnet-multi-tenant`). Vale para `Api` e `CloudWorker`.
+O LinkedinBot **não tem tenants**: cada usuário é dono dos próprios dados (modelo B2C). **NÃO** usar
+a skill `dotnet-multi-tenant`, banco por tenant, `X-Tenant-Id` nem claim `tenant_id`.
 
-- Isolamento por **banco de dados separado por tenant** (ConnectionString dinâmica) e `JwtSecret`
-  próprio por tenant, configurados em `Tenants:<TenantId>` no `appsettings.json`.
-- Resolução do `TenantId`: endpoints não autenticados → header `X-Tenant-Id`; endpoints
-  autenticados → claim `tenant_id` do JWT. Camada ACL lê `Tenant:DefaultTenantId` e injeta
-  `X-Tenant-Id` via `DelegatingHandler` (nunca como parâmetro de método).
-- **NÃO** alterar Models, DTOs ou a estrutura do DbContext para suportar multi-tenant.
-- `X-Tenant-Id` ausente onde é obrigatório → `400 Bad Request`; configuração de tenant ausente
-  (ConnectionString/JwtSecret) → exceção descritiva.
-- TODO(tenant): definir o que é um tenant no LinkedinBot (cliente/empresa que contrata o SaaS?) e
-  como os jobs do CloudWorker recebem o `TenantId`.
+- O SaaS usa **uma única base** PostgreSQL (`SaasDatabase:ConnectionString`), separada do histórico do
+  bot local.
+- Toda entidade pertencente a um usuário DEVE ter a coluna `user_id` (FK para `users`) e um filtro
+  global no `SaasDbContext` pelo usuário corrente.
+- O usuário corrente vem **sempre** da claim `sub` (API) ou do contexto do job (CloudWorker). **NUNCA**
+  vem do body, da query ou de um header.
+- Acesso a outro usuário devolve **404** (não revela que o recurso existe).
+- Leitura entre usuários (`IgnoreQueryFilters`) só é permitida no dispatcher do CloudWorker, num
+  repositório dedicado (`IBotQueueStoreAppService`), e nunca é exposta pela API.
+- Jobs do CloudWorker DEVEM carregar o `UserId` e abrir um scope com esse usuário antes de qualquer
+  acesso a dados.
+- Dados sensíveis por usuário (sessão do LinkedIn, credenciais) usam criptografia com propósito ligado
+  ao `UserId`.
 
 ### Variáveis de Ambiente
 
 | Variável | Obrigatória | Descrição |
 |---|---|---|
 | `ASPNETCORE_ENVIRONMENT` / `DOTNET_ENVIRONMENT` | Sim | Development, Docker, Production |
-| `Tenants__<TenantId>__ConnectionString` | Sim (SaaS) | Connection string PostgreSQL de cada tenant |
-| `Tenants__<TenantId>__JwtSecret` | Sim (SaaS) | Secret de assinatura do JWT do tenant (≥ 32 bytes; só em secrets) |
-| `Tenant__DefaultTenantId` | Não | Tenant usado pela camada ACL |
+| `SaasDatabase__ConnectionString` | Sim (SaaS) | Connection string PostgreSQL da base do SaaS |
+| `Jwt__Secret` | Sim (SaaS) | Secret de assinatura do JWT (≥ 32 bytes; só em secrets, nunca no Git) |
 | `Jwt__Issuer` / `Jwt__Audience` | Não | Padrão: `linkedinbot` |
 | `Jwt__ExpirationDays` | Não | Expiração do token em dias (padrão `90`) |
 | `DataConnection__Provider` / `DataConnection__ConnectionString` | Não (bot local) | Persistência do histórico do bot local |
@@ -346,12 +336,17 @@ Responsável: `dotnet-developer` (skill `dotnet-multi-tenant`). Vale para `Api` 
 
 ### Tratamento de Erros
 
-Nos controllers da API:
-
-```csharp
-try { /* lógica */ }
-catch (Exception ex) { return StatusCode(500, ex.Message); }
-```
+- Erros de negócio são lançados como exceções derivadas de `AppException` (em `DTO/Exceptions`) e
+  mapeados para status HTTP por um ponto único (a base `LinkedinBotControllerBase.Execute`):
+  `BadRequest` → 400, `Unauthorized` → 401, `Forbidden` → 403, `NotFound` → 404, `Conflict` → 409,
+  `PayloadTooLarge` → 413, `UnsupportedMediaType` → 415, `Unprocessable` → 422,
+  `ServiceUnavailable` → 503. O corpo é `{ "message": "..." }`.
+- Erros de validação retornam `ValidationProblemDetails` (400).
+- Erro inesperado (qualquer exceção que não seja `AppException`) DEVE ser logado em `Error` e devolver
+  **500 com mensagem genérica**. **NUNCA** devolver `ex.Message`, stack trace ou detalhes internos ao
+  cliente — inclusive em campos persistidos e expostos pela API (ex.: motivo de falha de uma vaga).
+- O tratamento do 500 genérico fica num único lugar (exception handler do host), não em
+  `try/catch` espalhados pelos controllers.
 
 ### Testes
 
@@ -372,7 +367,9 @@ catch (Exception ex) { return StatusCode(500, ex.Message); }
 - [ ] Seletores novos estão em `Selectors.cs` (Princípio IV)
 - [ ] Tabelas e colunas novas seguem snake_case, PK bigint, sem Cascade
 - [ ] Migration gerada para todo provider EF afetado
-- [ ] Autenticação feita com a skill `dotnet-auth` (sem NAuth); multi-tenant com `dotnet-multi-tenant`
+- [ ] Autenticação feita com a skill `dotnet-auth` (sem NAuth)
+- [ ] Entidade nova de usuário tem `user_id` + filtro global; usuário só da claim/contexto do job
+- [ ] Erros: `AppException` para negócio; 500 genérico sem `ex.Message`
 - [ ] Controllers com dados sensíveis possuem `[Authorize]`
 - [ ] Testes criados/atualizados pelo `qa-developer` (SaaS) ou execução real do host (bot local)
 - [ ] `CLAUDE.md` atualizado se arquitetura, configuração, DI ou comandos mudaram
@@ -387,13 +384,15 @@ O bot local (Console/Worker, PR #26) já está em conformidade. A camada SaaS em
 1. **DTO** depende de `Microsoft.Extensions.Identity.Stores` (`User : IdentityUser<Guid>`) — mover a
    entidade de Identity para fora de `DTO` (ex.: `Infra.Saas`) e remover o pacote.
 2. **Autenticação** usa Identity + access token de 15 min + refresh token rotativo + escopos —
-   substituir pelo padrão `dotnet-auth` (JWT de 90 dias, register/login/me).
-3. **Multi-tenant** é por `UserId` com global query filter na mesma base — substituir pelo modelo
-   `dotnet-multi-tenant` (banco e `JwtSecret` por tenant, `X-Tenant-Id`/claim `tenant_id`).
+   substituir pelo padrão `dotnet-auth` (JWT de 90 dias com `Jwt:Secret`, register/login/me).
+3. **Isolamento por usuário** (`UserId` + filtro global na base única) **está em conformidade** —
+   manter. Ajustar só: renomear a coluna para `user_id` (item 4) e remover menções a "tenant" no
+   código e no `CLAUDE.md`.
 4. **Banco** usa colunas PascalCase, chaves `Guid` e `OnDelete(Cascade)` — refazer o modelo e a
    migration `InitialSaas` com snake_case, PK bigint `{entidade}_id`, `ClientSetNull`.
-5. **Erros**: substituir o mapeamento `AppException` → status do `LinkedinBotControllerBase` pelo
-   padrão de tratamento de erros desta constitution.
+5. **Erros**: o mapeamento `AppException` → status do `LinkedinBotControllerBase` **está em
+   conformidade** — manter. Falta o exception handler com 500 genérico, e o motivo de falha das vagas
+   (`Reason`) não pode guardar `ex.Message` cru, porque é exposto por `GET /api/jobs`.
 6. **Versões**: subir EF Core para 9.x em todos os projetos EF (Postgres, Sqlite, Saas, Application,
    hosts) e Swashbuckle para 8.x, com migrations revisadas.
 7. **Testes**: criar `LinkedinBot.Tests` e `LinkedinBot.ApiTests` cobrindo `Domain.Saas` e a API.
@@ -415,4 +414,4 @@ O bot local (Console/Worker, PR #26) já está em conformidade. A camada SaaS em
   princípios; desvios precisam de justificativa explícita na tabela Complexity Tracking do `plan.md`.
   Desvio não documentado é defeito bloqueante.
 
-**Version**: 2.0.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-09
+**Version**: 3.0.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-09
