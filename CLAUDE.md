@@ -38,9 +38,17 @@ powershell -Command "playwright install chromium"
 dotnet ef migrations add <Name> --project LinkedinBot.Infra.Postgres --startup-project LinkedinBot.Console --context JobHistoryDbContext --output-dir Data/Migrations
 # Sqlite
 dotnet ef migrations add <Name> --project LinkedinBot.Infra.Sqlite --startup-project LinkedinBot.Console --context SqliteJobHistoryDbContext --output-dir Data/Migrations
+# SaaS (Postgres, schema "saas")
+dotnet ef migrations add <Name> --project LinkedinBot.Infra.Saas --startup-project LinkedinBot.Infra.Saas --context SaasDbContext --output-dir Data/Migrations
 ```
 
-There are no tests in this project.
+All EF projects use **EF Core 9.x** on .NET 8 (use `dotnet-ef` 9.x). Check that the model matches the migrations with
+`dotnet ef migrations has-pending-model-changes` (same arguments, without `add <Name>`).
+
+```bash
+```
+
+Unit tests: `dotnet test LinkedinBot.Tests` (SaaS only; the local bot has no automated suite — see "SaaS → Tests").
 
 ## Architecture
 
@@ -109,12 +117,20 @@ The SaaS is built **on top of** the local bot without changing it: Console/Worke
 
 | Project / file | Role |
 |---|---|
-| **Api** | ASP.NET Core host. `Program.cs` — `RegisterServices()` + host pipeline (forwarded headers, exception handler, Swagger, `/health`); `Extensions/ApiSetup.cs` — controllers, Swagger (`SwaggerSettings`), `GlobalExceptionHandler`, `ForwardedHeadersOptions`, health checks. `Controllers/` — thin controllers deriving from `LinkedinBotControllerBase` (`Execute` maps `AppException` → HTTP status + `{ message }`, `ValidationException` → `ValidationProblemDetails`), e.g. `VersionController`. `Handlers/GlobalExceptionHandler.cs` — any other exception is logged at `Error` and answered with 500 + generic `{ message }` (never `ex.Message`) |
-| **DTO** | Business exceptions in `Exceptions/AppExceptions.cs`; API settings in `Models/ApiSettings.cs` (`SwaggerSettings`, section `Swagger`) |
-| **Tests** | `LinkedinBot.Tests` — xUnit + Moq unit tests (skill `dotnet-test`), folders mirror the source layers (`API/Controllers`, `API/Handlers`) |
+| **Api** | ASP.NET Core host. `Program.cs` — `RegisterServices()` + `RegisterSaas()`, SaaS migrations (`MigrateSaasDatabaseAsync()`), host pipeline (forwarded headers, exception handler, Swagger, current user, `/health`); `Middleware/CurrentUserMiddleware.cs` — sets the scoped current user from the JWT `sub` claim (`UseApiCurrentUser()`, after `UseAuthentication()`); `Extensions/ApiSetup.cs` — controllers, Swagger (`SwaggerSettings`), `GlobalExceptionHandler`, `ForwardedHeadersOptions`, health checks. `Controllers/` — thin controllers deriving from `LinkedinBotControllerBase` (`Execute` maps `AppException` → HTTP status + `{ message }`, `ValidationException` → `ValidationProblemDetails`), e.g. `VersionController`. `Handlers/GlobalExceptionHandler.cs` — any other exception is logged at `Error` and answered with 500 + generic `{ message }` (never `ex.Message`) |
+| **Domain.Saas** | SaaS entities (`Models/User.cs`, `Models/UserJob.cs` — plain classes, no framework types) and, later, SaaS business services. Depends only on `Infra.Interfaces` + `DTO` |
+| **Infra.Saas** | SaaS database: `Data/SaasDbContext.cs` (single database, schema `saas`, per-user query filters), `Repositories/SaasJobHistoryRepository` (local bot's `IJobHistoryAppService` over the current user's `user_jobs`), `AppServices/CurrentUserContext` (scoped current user) |
+| **Application/SaasInitializer.cs** | `RegisterSaas()` — SaaS DI (separate from `Initializer.cs`; must run after `RegisterServices()`, replaces the local job history); `MigrateSaasDatabaseAsync()` |
+| **Infra.Interfaces** | SaaS contracts: `ICurrentUserAccessor` (`long UserId`, 0 = none) and `ICurrentUserContext` (`SetUser`) |
+| **DTO** | Business exceptions in `Exceptions/AppExceptions.cs`; API settings in `Models/ApiSettings.cs` (`SwaggerSettings`, section `Swagger`); `Models/SaasSettings.cs` (`SaasDatabase`). No packages, no entities |
+| **Tests** | `LinkedinBot.Tests` — xUnit + Moq unit tests (skill `dotnet-test`), folders mirror the source layers (`API/`, `Application/`, `Infra/`); SaaS database tests use in-memory SQLite (`Infra/SaasTestDatabase.cs`) and the Npgsql model metadata |
 | **ApiTests** | `LinkedinBot.ApiTests` — xUnit + Flurl.Http + FluentAssertions against a running API (skill `dotnet-test-api`); `ApiBaseUrl` in `appsettings.Test.json` or env var. No login yet: add it to `ApiTestFixture` when the `dotnet-auth` endpoints arrive |
 
-- **ASP.NET Core dependencies stay in the Api** (Swagger): Console/Worker must keep needing only the .NET runtime.
+- **Separate database:** `SaasDbContext` uses `SaasDatabase:ConnectionString` and puts every table (and its `__EFMigrationsHistory`) in the Postgres schema `saas`, so it can share the Worker's Postgres without touching its tables.
+- **Per-user data isolation (no tenants):** every user-owned entity has a `user_id` (FK to `users`) and a global query filter by `ICurrentUserAccessor.UserId`. The current user is set once per scope through `ICurrentUserContext` — by the API from the JWT `sub` claim, by background jobs from their payload — never from the body, query or headers. Repositories set `UserId` on insert and refuse to save without a user. `IgnoreQueryFilters()` only in the CloudWorker dispatcher, never exposed by the API.
+- **Database conventions** (constitution): snake_case tables/columns, `{entity}_id bigint` identity keys, `{table}_pkey`, `fk_{parent}_{child}`, `ClientSetNull` (never Cascade), `timestamp without time zone` (UTC), `varchar` with MaxLength, enums as `integer`.
+- **Migrations on startup:** `SaasDatabase:ApplyMigrationsOnStartup` (default `true`). With several API replicas, set it to `false` and apply the migrations once before the rollout.
+- **ASP.NET Core dependencies stay in the Api** (Swagger, current-user middleware): Console/Worker must keep needing only the .NET runtime.
 - **Swagger** is always on in Development; elsewhere only with `Swagger:Enabled=true` (`SWAGGER_ENABLED=true` in docker compose; default `false`).
 - **Exit code:** a fatal startup error is logged and the process exits with code 1.
 
@@ -125,7 +141,7 @@ The SaaS is built **on top of** the local bot without changing it: Console/Worke
 ```bash
 dotnet test LinkedinBot.Tests                   # unit tests
 dotnet run --project LinkedinBot.Api --no-launch-profile --urls http://localhost:5000  # in another terminal
-dotnet test LinkedinBot.ApiTests                # API tests (ApiBaseUrl, default http://localhost:5000)
+dotnet test LinkedinBot.ApiTests                # API tests (ApiBaseUrl, default http://localhost:5000; the API needs Postgres)
 ```
 
 ## Versioning

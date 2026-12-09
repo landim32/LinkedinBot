@@ -579,7 +579,7 @@ environment:
 
 ## 🌐 SaaS API (in development)
 
-`LinkedinBot.Api` is the base of a SaaS version, added **alongside** the bot — the Console and Worker modes above keep working exactly as before.
+`LinkedinBot.Api` is the base of a SaaS version, added **alongside** the bot — the Console and Worker modes above keep working exactly as before. It uses its own database (Postgres schema `saas`), where each user sees only their own data.
 
 ### Configuration
 
@@ -587,6 +587,8 @@ environment:
 cp LinkedinBot.Api/appsettings.example.json LinkedinBot.Api/appsettings.json
 ```
 
+- `SaasDatabase:ConnectionString` — Postgres for the SaaS (can be the same server/database as the Worker: everything goes in the `saas` schema).
+- `SaasDatabase:ApplyMigrationsOnStartup` — apply the SaaS migrations when the API starts (default `true`; set `false` with several replicas and migrate once before the rollout).
 - `Swagger:Enabled` — Swagger outside Development (always on in Development).
 - The shared bot sections (`OpenAI`, `DataConnection`, `Browser`) are the same as the Worker's.
 

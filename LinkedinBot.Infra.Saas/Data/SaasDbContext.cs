@@ -1,0 +1,109 @@
+using LinkedinBot.Domain.Saas.Models;
+using LinkedinBot.Infra.Interfaces.AppServices;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace LinkedinBot.Infra.Saas.Data;
+
+/// <summary>
+/// SaaS database (single database for every user), kept apart from the local bot's database: every table lives
+/// in the "saas" schema with its own migrations history, so the Worker's tables are never touched.
+///
+/// Naming follows the constitution: snake_case tables/columns, bigint identity "{entity}_id" keys,
+/// "{table}_pkey" / "fk_{parent}_{child}" constraints, ClientSetNull deletes, timestamps without time zone and
+/// varchar with MaxLength. User-owned entities have a "user_id" and a global query filter by the current user;
+/// IgnoreQueryFilters() only in the CloudWorker dispatcher (cross-user reads), never exposed by the API.
+/// </summary>
+public class SaasDbContext : DbContext
+{
+    public const string Schema = "saas";
+
+    private readonly ICurrentUserAccessor _currentUser;
+
+    public DbSet<User> Users { get; set; } = null!;
+
+    /// <summary>Jobs per user (the local bot's job history, owned by a user).</summary>
+    public DbSet<UserJob> UserJobs { get; set; } = null!;
+
+    /// <summary>Evaluated per query, so each context instance filters by its own user.</summary>
+    public long CurrentUserId => _currentUser.UserId;
+
+    public SaasDbContext(DbContextOptions<SaasDbContext> options, ICurrentUserAccessor currentUser)
+        : base(options)
+    {
+        _currentUser = currentUser;
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // Timestamps are stored in UTC in "timestamp without time zone" columns.
+        configurationBuilder.Properties<DateTime>()
+            .HaveColumnType("timestamp without time zone")
+            .HaveConversion<UtcDateTimeConverter>();
+        configurationBuilder.Properties<DateTime?>()
+            .HaveColumnType("timestamp without time zone")
+            .HaveConversion<UtcDateTimeConverter>();
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.HasDefaultSchema(Schema);
+
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.ToTable("users");
+            entity.HasKey(e => e.UserId).HasName("users_pkey");
+            entity.Property(e => e.UserId).HasColumnName("user_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.Name).HasColumnName("name").HasMaxLength(User.NAME_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Email).HasColumnName("email").HasMaxLength(User.EMAIL_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.PasswordHash).HasColumnName("password_hash").HasMaxLength(User.PASSWORD_HASH_MAX_LENGTH);
+            entity.Property(e => e.IsActive).HasColumnName("is_active").HasDefaultValue(true).IsRequired();
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at").IsRequired();
+            entity.HasIndex(e => e.Email).IsUnique().HasDatabaseName("ix_users_email");
+        });
+
+        modelBuilder.Entity<UserJob>(entity =>
+        {
+            entity.ToTable("user_jobs");
+            entity.HasKey(e => e.UserJobId).HasName("user_jobs_pkey");
+            entity.Property(e => e.UserJobId).HasColumnName("user_job_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.JobUrl).HasColumnName("job_url").HasMaxLength(UserJob.JOB_URL_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Title).HasColumnName("title").HasMaxLength(UserJob.TITLE_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Company).HasColumnName("company").HasMaxLength(UserJob.COMPANY_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Location).HasColumnName("location").HasMaxLength(UserJob.LOCATION_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Description).HasColumnName("description").HasMaxLength(UserJob.DESCRIPTION_MAX_LENGTH);
+            entity.Property(e => e.Status).HasColumnName("status").IsRequired();
+            entity.Property(e => e.Reason).HasColumnName("reason").HasMaxLength(UserJob.REASON_MAX_LENGTH);
+            entity.Property(e => e.ConfidenceScore).HasColumnName("confidence_score");
+            entity.Property(e => e.AiMessage).HasColumnName("ai_message").HasMaxLength(UserJob.AI_MESSAGE_MAX_LENGTH);
+            entity.Property(e => e.KeyMatchingSkills).HasColumnName("key_matching_skills").HasMaxLength(UserJob.SKILLS_MAX_LENGTH);
+            entity.Property(e => e.MissingRequirements).HasColumnName("missing_requirements").HasMaxLength(UserJob.SKILLS_MAX_LENGTH);
+            entity.Property(e => e.AnalyzedAt).HasColumnName("analyzed_at").IsRequired();
+            entity.Property(e => e.AppliedAt).HasColumnName("applied_at");
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_user_user_job")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            // The same job can be tracked by different users.
+            entity.HasIndex(e => new { e.UserId, e.JobUrl }).IsUnique().HasDatabaseName("ix_user_jobs_user_id_job_url");
+
+            entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+    }
+
+    /// <summary>Writes UTC (Unspecified kind, as Npgsql requires for "without time zone"); reads back as UTC.</summary>
+    private sealed class UtcDateTimeConverter : ValueConverter<DateTime, DateTime>
+    {
+        public UtcDateTimeConverter()
+            : base(
+                v => DateTime.SpecifyKind(v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v, DateTimeKind.Unspecified),
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc))
+        {
+        }
+    }
+}
