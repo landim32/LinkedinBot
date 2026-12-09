@@ -2,6 +2,19 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Constitution
+
+A constitution do projeto está em [`.specify/memory/constitution.md`](.specify/memory/constitution.md)
+e é **inegociável**: leia-a antes de planejar ou implementar qualquer mudança e siga suas regras de
+stack, convenções, estrutura de pastas e responsabilidades dos agentes.
+
+- Componentes: backend (.NET) na raiz — bot local (`Console`, `Worker`) + camada SaaS (`Api`, `CloudWorker`)
+- Agentes: `dotnet-developer` → projetos `LinkedinBot.*`; `qa-developer` → `LinkedinBot.Tests`/`LinkedinBot.ApiTests`;
+  `analyst` → `docs/`, `README.md`, `specs/`; `devops-engineer` → Dockerfile, compose, workflows, `appsettings.*.json`
+- Alterações na constitution só via `/speckit.constitution` (ou `/generate-constitution`).
+- Commits com prefixo `fix:` por padrão (GitVersion); outro prefixo (`feat:`, `major:`...) só quando o
+  usuário pedir.
+
 ## Build & Run
 
 ```bash
