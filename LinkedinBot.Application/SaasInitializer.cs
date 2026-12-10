@@ -1,8 +1,11 @@
 using System.Text;
+using FluentValidation;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
+using LinkedinBot.Domain.Saas.Validators;
 using LinkedinBot.DTO.Models;
+using LinkedinBot.DTO.SearchPreferences;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.AppServices;
 using LinkedinBot.Infra.Saas.Data;
@@ -22,8 +25,8 @@ namespace LinkedinBot.Application;
 public static class SaasInitializer
 {
     /// <summary>
-    /// Registers the SaaS database ("saas" schema), the scoped current user, the per-user job history and the
-    /// database health check. Must run after <see cref="Initializer.RegisterServices"/>: it replaces the local
+    /// Registers the SaaS database ("saas" schema), the scoped current user, the per-user job history, the
+    /// per-user search preferences (repository, validator and service) and the database health check. Must run after <see cref="Initializer.RegisterServices"/>: it replaces the local
     /// job history with the SaaS one and throws if the local one is not registered yet.
     /// </summary>
     public static IServiceCollection RegisterSaas(this IServiceCollection services, IConfiguration configuration)
@@ -50,6 +53,11 @@ public static class SaasInitializer
         // The SaaS uses only the per-user job history: drop the local bot's provider explicitly.
         services.RemoveAll<IJobHistoryAppService>();
         services.AddScoped<IJobHistoryAppService, SaasJobHistoryRepository>();
+
+        // Per-user job searches (replace the local bot's "JobSearch" section in the SaaS).
+        services.AddScoped<ISearchPreferenceRepository, SaasSearchPreferenceRepository>();
+        services.AddScoped<IValidator<SearchPreferenceInsertInfo>, SearchPreferenceInsertInfoValidator>();
+        services.AddScoped<ISearchPreferenceService, SearchPreferenceService>();
 
         services.AddHealthChecks().AddDbContextCheck<SaasDbContext>("database");
 

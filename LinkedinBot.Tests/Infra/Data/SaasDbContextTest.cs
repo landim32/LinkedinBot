@@ -44,6 +44,7 @@ public class SaasDbContextTest
     [Theory]
     [InlineData(typeof(User), "users", "user_id", "users_pkey")]
     [InlineData(typeof(UserJob), "user_jobs", "user_job_id", "user_jobs_pkey")]
+    [InlineData(typeof(SearchPreference), "search_preferences", "search_preference_id", "search_preferences_pkey")]
     public void Model_ShouldUseBigintIdentityPrimaryKeys(Type type, string table, string column, string constraint)
     {
         // Arrange
@@ -70,6 +71,7 @@ public class SaasDbContextTest
         Assert.NotEmpty(foreignKeys);
         Assert.All(foreignKeys, fk => Assert.Equal(DeleteBehavior.ClientSetNull, fk.DeleteBehavior));
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_user_job");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_search_preference");
     }
 
     [Fact]
@@ -95,16 +97,30 @@ public class SaasDbContextTest
         Assert.Equal("integer", status.GetColumnType());
     }
 
-    [Fact]
-    public void Model_ShouldHaveUserIdAndQueryFilterOnUserOwnedEntities()
+    [Theory]
+    [InlineData(typeof(UserJob), "user_jobs")]
+    [InlineData(typeof(SearchPreference), "search_preferences")]
+    public void Model_ShouldHaveUserIdAndQueryFilterOnUserOwnedEntities(Type type, string table)
     {
         // Arrange
-        var userJob = BuildPostgresModel().FindEntityType(typeof(UserJob))!;
-        var store = StoreObjectIdentifier.Table("user_jobs", SaasDbContext.Schema);
+        var entity = BuildPostgresModel().FindEntityType(type)!;
+        var store = StoreObjectIdentifier.Table(table, SaasDbContext.Schema);
 
         // Assert
-        Assert.Equal("user_id", userJob.FindProperty(nameof(UserJob.UserId))!.GetColumnName(store));
-        Assert.NotNull(userJob.GetQueryFilter());
+        Assert.Equal("user_id", entity.FindProperty("UserId")!.GetColumnName(store));
+        Assert.NotNull(entity.GetQueryFilter());
+    }
+
+    [Fact]
+    public void Model_ShouldDefaultSearchPreferenceEnabledToTrue_ButAlwaysSendTheValue()
+    {
+        // Arrange
+        var enabled = BuildPostgresModel().FindEntityType(typeof(SearchPreference))!.FindProperty(nameof(SearchPreference.Enabled))!;
+
+        // Assert
+        Assert.Equal("boolean", enabled.GetColumnType());
+        Assert.Equal(true, enabled.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, enabled.ValueGenerated);
     }
 
     [Fact]
