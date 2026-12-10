@@ -4,6 +4,7 @@ using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Saas.Validators;
+using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Resumes;
 using LinkedinBot.DTO.SearchPreferences;
 using LinkedinBot.Infra.Saas.AppServices;
@@ -138,6 +139,48 @@ public class SaasInitializerTest
                 || d.ServiceType == typeof(IResumeRepository)
                 || d.ServiceType == typeof(IValidator<ResumeMarkdownUpdateInfo>)),
             d => Assert.Equal(ServiceLifetime.Scoped, d.Lifetime));
+    }
+
+    [Fact]
+    public void RegisterSaas_ShouldRegisterTheLinkedInSessionServices()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<IJobHistoryAppService>());
+        services.RegisterSaas(Configuration("Host=db"));
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var scope = provider.CreateScope();
+
+        // Act
+        var service = scope.ServiceProvider.GetRequiredService<ILinkedInSessionService>();
+
+        // Assert
+        Assert.IsType<LinkedInSessionService>(service);
+        Assert.IsType<SaasLinkedInSessionRepository>(scope.ServiceProvider.GetRequiredService<ILinkedInSessionRepository>());
+        Assert.IsType<LinkedInCredentialsInfoValidator>(scope.ServiceProvider.GetRequiredService<IValidator<LinkedInCredentialsInfo>>());
+        Assert.All(
+            services.Where(d => d.ServiceType == typeof(ILinkedInSessionService)
+                || d.ServiceType == typeof(ILinkedInSessionRepository)
+                || d.ServiceType == typeof(IValidator<LinkedInCredentialsInfo>)),
+            d => Assert.Equal(ServiceLifetime.Scoped, d.Lifetime));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("6")]
+    public void RegisterSaasKeyEncryption_ShouldRejectAKeyLifetimeShorterThanAWeek(string days)
+    {
+        // Arrange
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["DataProtection:KeyLifetimeDays"] = days })
+            .Build();
+
+        // Act
+        var exception = Record.Exception(() => new ServiceCollection().RegisterSaasKeyEncryption(configuration, isDevelopment: true));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
     }
 
     [Fact]

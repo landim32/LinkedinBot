@@ -23,6 +23,60 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>
+                {
+                    b.Property<long>("LinkedInSessionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("linkedin_session_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("LinkedInSessionId"));
+
+                    b.Property<int>("CookieCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("cookie_count");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("EncryptedEmail")
+                        .HasMaxLength(1188)
+                        .HasColumnType("character varying(1188)")
+                        .HasColumnName("encrypted_email");
+
+                    b.Property<string>("EncryptedPassword")
+                        .HasMaxLength(972)
+                        .HasColumnType("character varying(972)")
+                        .HasColumnName("encrypted_password");
+
+                    b.Property<string>("EncryptedStorageState")
+                        .HasMaxLength(1048748)
+                        .HasColumnType("character varying(1048748)")
+                        .HasColumnName("encrypted_storage_state");
+
+                    b.Property<DateTime?>("StorageStateExpiresAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("storage_state_expires_at");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("LinkedInSessionId")
+                        .HasName("linkedin_sessions_pkey");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_linkedin_sessions_user_id");
+
+                    b.ToTable("linkedin_sessions", "saas");
+                });
+
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.SearchPreference", b =>
                 {
                     b.Property<long>("SearchPreferenceId")
@@ -336,6 +390,15 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasName("data_protection_keys_pkey");
 
                     b.ToTable("data_protection_keys", "saas");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>
+                {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_linkedin_session");
                 });
 
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.SearchPreference", b =>

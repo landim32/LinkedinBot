@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using LinkedinBot.DTO.Exceptions;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using Microsoft.AspNetCore.DataProtection;
@@ -24,6 +26,21 @@ public class UserDataProtector : IUserDataProtector
 
     public string Unprotect(long userId, string purpose, string protectedText) => For(userId, purpose).Unprotect(protectedText);
 
+    public string Unprotect(long userId, string purpose, string protectedText, out bool requiresMigration)
+    {
+        var protector = For(userId, purpose);
+        if (protector is not IPersistedDataProtector persisted)
+        {
+            requiresMigration = false;
+            return protector.Unprotect(protectedText);
+        }
+
+        // Same encoding as the string Protect/Unprotect extensions: UTF-8 in base64url. Revoked keys still fail.
+        var plain = persisted.DangerousUnprotect(
+            Base64UrlDecode(protectedText), ignoreRevocationErrors: false, out requiresMigration, out _);
+        return Encoding.UTF8.GetString(plain);
+    }
+
     public byte[] Protect(long userId, string purpose, byte[] plaintext) => For(userId, purpose).Protect(plaintext);
 
     public byte[] Unprotect(long userId, string purpose, byte[] protectedData) => For(userId, purpose).Unprotect(protectedData);
@@ -34,5 +51,20 @@ public class UserDataProtector : IUserDataProtector
             throw new UnauthorizedException();
         ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
         return _provider.CreateProtector(ROOT_PURPOSE, $"user:{userId}", purpose);
+    }
+
+    private static byte[] Base64UrlDecode(string text)
+    {
+        var base64 = text.Replace('-', '+').Replace('_', '/');
+        base64 += (base64.Length % 4) switch { 2 => "==", 3 => "=", _ => string.Empty };
+        try
+        {
+            return Convert.FromBase64String(base64);
+        }
+        catch (FormatException)
+        {
+            // Same failure as a tampered payload (what the string Unprotect extension throws).
+            throw new CryptographicException("The protected payload is not valid base64url.");
+        }
     }
 }
