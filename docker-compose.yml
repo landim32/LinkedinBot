@@ -74,6 +74,37 @@ services:
       - DataConnection__Provider=postgres
       - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
 
+  # SaaS cloud bot (issue 9): Hangfire jobs per user. Starts with the API ("--profile api"); the API applies the SaaS
+  # migrations and Hangfire creates its own "hangfire" schema. Same Data Protection certificate as the API (it reads
+  # the users' LinkedIn sessions). Scale with "docker compose --profile api up --scale cloudworker=3" (no
+  # container_name on purpose): Hangfire spreads the runs, the dispatcher runs once at a time and the database allows
+  # one active run per user. TODO(deploy): production secrets and scaling are not decided yet.
+  cloudworker:
+    build:
+      context: .
+      args:
+        PROJECT: LinkedinBot.CloudWorker
+    restart: unless-stopped
+    profiles:
+      - api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    volumes:
+      - ./LinkedinBot.CloudWorker/appsettings.json:/app/appsettings.json:ro
+      - cloudworker-logs:/app/logs
+      - ./LinkedinBot.Api/secrets:/app/secrets:ro
+    environment:
+      - Browser__Headless=true
+      - Browser__Channel=chromium
+      - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
+      - DataProtection__CertificatePassword=${DATA_PROTECTION_CERTIFICATE_PASSWORD:-}
+      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - DataConnection__Provider=postgres
+      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+
   # Console service (for local development with interactive prompt)
   linkedinbot:
     build:
@@ -103,3 +134,4 @@ volumes:
   console-logs:
   api-logs:
   api-data:
+  cloudworker-logs:
