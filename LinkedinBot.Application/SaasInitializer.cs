@@ -5,6 +5,7 @@ using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Saas.Validators;
+using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.DTO.Resumes;
 using LinkedinBot.DTO.SearchPreferences;
@@ -31,7 +32,8 @@ public static class SaasInitializer
     /// <summary>
     /// Registers the SaaS database ("saas" schema), the scoped current user, the per-user job history, the
     /// per-user search preferences (repository, validator and service), the resume (repository, validator, service,
-    /// file storage, PDF/AI conversion and the encryption at rest) and the database health check. Must run after <see cref="Initializer.RegisterServices"/>: it replaces the local
+    /// file storage, PDF/AI conversion and the encryption at rest), the LinkedIn session (repository, validator and
+    /// service) and the database health check. Must run after <see cref="Initializer.RegisterServices"/>: it replaces the local
     /// job history with the SaaS one and throws if the local one is not registered yet.
     /// </summary>
     public static IServiceCollection RegisterSaas(this IServiceCollection services, IConfiguration configuration)
@@ -73,6 +75,11 @@ public static class SaasInitializer
         services.AddSingleton<IFileStorageAppService, LocalFileStorageAppService>();
         services.AddSingleton<IResumeTextAppService, PdfResumeTextAppService>();
         services.AddSaasDataProtection();
+
+        // LinkedIn session of the cloud bot (#8): storage state / credentials encrypted per user.
+        services.AddScoped<ILinkedInSessionRepository, SaasLinkedInSessionRepository>();
+        services.AddScoped<IValidator<LinkedInCredentialsInfo>, LinkedInCredentialsInfoValidator>();
+        services.AddScoped<ILinkedInSessionService, LinkedInSessionService>();
 
         services.AddHealthChecks().AddDbContextCheck<SaasDbContext>("database");
 
@@ -124,13 +131,20 @@ public static class SaasInitializer
         services.Configure<DataProtectionSettings>(section);
         var settings = section.Get<DataProtectionSettings>() ?? new DataProtectionSettings();
 
+        // Key rotation: a new key every KeyLifetimeDays; old keys keep decrypting (and the LinkedIn session is
+        // encrypted again with the new key when read).
+        if (settings.KeyLifetimeDays < DataProtectionSettings.MIN_KEY_LIFETIME_DAYS)
+            throw new InvalidOperationException(
+                $"DataProtection:KeyLifetimeDays must be at least {DataProtectionSettings.MIN_KEY_LIFETIME_DAYS}.");
+        services.AddDataProtection().SetDefaultKeyLifetime(TimeSpan.FromDays(settings.KeyLifetimeDays));
+
         if (string.IsNullOrWhiteSpace(settings.CertificatePath))
         {
             if (isDevelopment)
                 return false;
             throw new InvalidOperationException(
                 "DataProtection:CertificatePath is required outside Development: it encrypts the keys that protect " +
-                "the users' resumes. Set the DataProtection__CertificatePath variable.");
+                "the users' resumes and LinkedIn sessions. Set the DataProtection__CertificatePath variable.");
         }
 
         var certificate = LoadCertificate(settings);

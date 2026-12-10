@@ -55,4 +55,21 @@ public static class TestDataHelper
         pdf.Append($"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
         return Encoding.ASCII.GetBytes(pdf.ToString());
     }
+
+    public const string LI_AT_VALUE = "AQEDAR-api-test-token";
+
+    /// <summary>A Playwright storage state with a LinkedIn login cookie (valid for 30 days) and a third-party cookie.</summary>
+    public static string NewStorageState()
+    {
+        var expires = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
+        return $$"""
+            {
+              "cookies": [
+                { "name": "li_at", "value": "{{LI_AT_VALUE}}", "domain": ".www.linkedin.com", "path": "/", "expires": {{expires}}, "httpOnly": true, "secure": true, "sameSite": "None" },
+                { "name": "_ga", "value": "tracker", "domain": ".google.com", "path": "/", "expires": -1, "httpOnly": false, "secure": true, "sameSite": "Lax" }
+              ],
+              "origins": []
+            }
+            """;
+    }
 }
