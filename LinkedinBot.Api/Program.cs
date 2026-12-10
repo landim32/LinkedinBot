@@ -15,18 +15,24 @@ try
         loggerConfig.ReadFrom.Configuration(context.Configuration);
     });
 
-    // Shared bot services (same wiring as Console/Worker). The SaaS layer is added by the next issues.
+    // Shared bot services (same wiring as Console/Worker), then the SaaS layer on top: separate database
+    // ("saas" schema), current user, per-user job history and database health check.
     builder.Services.RegisterServices(builder.Configuration);
+    builder.Services.RegisterSaas(builder.Configuration);
 
     // Host-only (ASP.NET Core) wiring: Extensions/ApiSetup.cs
     builder.Services.AddApiControllers(builder.Configuration);
 
     var app = builder.Build();
 
+    // SaaS migrations ("saas" schema only); see SaasDatabase:ApplyMigrationsOnStartup.
+    await app.Services.MigrateSaasDatabaseAsync();
+
     app.UseForwardedHeaders();
     app.UseExceptionHandler();
     app.UseSerilogRequestLogging();
     app.UseApiSwagger();
+    app.UseApiCurrentUser();
 
     app.MapHealthChecks("/health");
     app.MapControllers();

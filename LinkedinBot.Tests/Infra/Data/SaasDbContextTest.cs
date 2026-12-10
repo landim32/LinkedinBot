@@ -1,0 +1,204 @@
+using LinkedinBot.Domain.Saas.Models;
+using LinkedinBot.DTO.Models;
+using LinkedinBot.Infra.Saas.AppServices;
+using LinkedinBot.Infra.Saas.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace LinkedinBot.Tests.Infra.Data;
+
+public class SaasDbContextTest
+{
+    /// <summary>Model as built for PostgreSQL (no connection is opened).</summary>
+    private static IModel BuildPostgresModel()
+    {
+        var options = new DbContextOptionsBuilder<SaasDbContext>()
+            .UseNpgsql("Host=localhost;Database=unused")
+            .Options;
+        using var context = new SaasDbContext(options, new CurrentUserContext());
+        return context.GetService<IDesignTimeModel>().Model;
+    }
+
+    [Fact]
+    public void Model_ShouldUseSnakeCaseNamesInSaasSchema()
+    {
+        // Arrange
+        var model = BuildPostgresModel();
+
+        // Act
+        var entities = model.GetEntityTypes().ToList();
+
+        // Assert
+        Assert.NotEmpty(entities);
+        foreach (var entity in entities)
+        {
+            Assert.Equal(SaasDbContext.Schema, entity.GetSchema());
+            Assert.Matches("^[a-z_]+$", entity.GetTableName());
+            var table = StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema());
+            foreach (var property in entity.GetProperties())
+                Assert.Matches("^[a-z_]+$", property.GetColumnName(table));
+        }
+    }
+
+    [Theory]
+    [InlineData(typeof(User), "users", "user_id", "users_pkey")]
+    [InlineData(typeof(UserJob), "user_jobs", "user_job_id", "user_jobs_pkey")]
+    public void Model_ShouldUseBigintIdentityPrimaryKeys(Type type, string table, string column, string constraint)
+    {
+        // Arrange
+        var entity = BuildPostgresModel().FindEntityType(type)!;
+        var key = entity.FindPrimaryKey()!;
+        var property = Assert.Single(key.Properties);
+        var store = StoreObjectIdentifier.Table(table, SaasDbContext.Schema);
+
+        // Assert
+        Assert.Equal(table, entity.GetTableName());
+        Assert.Equal(column, property.GetColumnName(store));
+        Assert.Equal("bigint", property.GetColumnType());
+        Assert.Equal(constraint, key.GetName());
+        Assert.Equal(ValueGenerated.OnAdd, property.ValueGenerated);
+    }
+
+    [Fact]
+    public void Model_ShouldNeverCascadeDeletes()
+    {
+        // Arrange
+        var foreignKeys = BuildPostgresModel().GetEntityTypes().SelectMany(e => e.GetForeignKeys()).ToList();
+
+        // Assert
+        Assert.NotEmpty(foreignKeys);
+        Assert.All(foreignKeys, fk => Assert.Equal(DeleteBehavior.ClientSetNull, fk.DeleteBehavior));
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_user_job");
+    }
+
+    [Fact]
+    public void Model_ShouldUseTimestampsWithoutTimeZoneAndBoundedStrings()
+    {
+        // Arrange
+        var properties = BuildPostgresModel().GetEntityTypes().SelectMany(e => e.GetProperties()).ToList();
+
+        // Assert
+        Assert.All(properties.Where(p => p.ClrType == typeof(DateTime) || p.ClrType == typeof(DateTime?)),
+            p => Assert.Equal("timestamp without time zone", p.GetColumnType()));
+        Assert.All(properties.Where(p => p.ClrType == typeof(string)),
+            p => Assert.NotNull(p.GetMaxLength()));
+    }
+
+    [Fact]
+    public void Model_ShouldStoreJobStatusAsInteger()
+    {
+        // Arrange
+        var status = BuildPostgresModel().FindEntityType(typeof(UserJob))!.FindProperty(nameof(UserJob.Status))!;
+
+        // Assert
+        Assert.Equal("integer", status.GetColumnType());
+    }
+
+    [Fact]
+    public void Model_ShouldHaveUserIdAndQueryFilterOnUserOwnedEntities()
+    {
+        // Arrange
+        var userJob = BuildPostgresModel().FindEntityType(typeof(UserJob))!;
+        var store = StoreObjectIdentifier.Table("user_jobs", SaasDbContext.Schema);
+
+        // Assert
+        Assert.Equal("user_id", userJob.FindProperty(nameof(UserJob.UserId))!.GetColumnName(store));
+        Assert.NotNull(userJob.GetQueryFilter());
+    }
+
+    [Fact]
+    public void QueryFilter_ShouldReturnOnlyRowsOfTheCurrentUser()
+    {
+        // Arrange
+        using var database = new SaasTestDatabase();
+        var alice = database.AddUser("alice@example.com");
+        var bob = database.AddUser("bob@example.com");
+        using (var context = database.CreateContext(0))
+        {
+            context.UserJobs.Add(NewJob(alice, "https://jobs/1"));
+            context.UserJobs.Add(NewJob(bob, "https://jobs/2"));
+            context.SaveChanges();
+        }
+
+        // Act
+        using var aliceContext = database.CreateContext(alice);
+        using var anonymousContext = database.CreateContext(0);
+        var aliceJobs = aliceContext.UserJobs.ToList();
+        var anonymousJobs = anonymousContext.UserJobs.ToList();
+
+        // Assert
+        var job = Assert.Single(aliceJobs);
+        Assert.Equal(alice, job.UserId);
+        Assert.Empty(anonymousJobs);
+    }
+
+    [Fact]
+    public void SaveChanges_ShouldAllowSameJobForDifferentUsersButNotTwiceForOneUser()
+    {
+        // Arrange
+        using var database = new SaasTestDatabase();
+        var alice = database.AddUser("alice@example.com");
+        var bob = database.AddUser("bob@example.com");
+        using var context = database.CreateContext(0);
+        context.UserJobs.Add(NewJob(alice, "https://jobs/1"));
+        context.UserJobs.Add(NewJob(bob, "https://jobs/1"));
+        context.SaveChanges();
+
+        // Act
+        context.UserJobs.Add(NewJob(alice, "https://jobs/1"));
+        var exception = Record.Exception(() => context.SaveChanges());
+
+        // Assert
+        Assert.IsType<DbUpdateException>(exception);
+    }
+
+    [Fact]
+    public void SaveChanges_ShouldRejectDuplicateEmail()
+    {
+        // Arrange
+        using var database = new SaasTestDatabase();
+        database.AddUser("alice@example.com");
+
+        // Act
+        var exception = Record.Exception(() => database.AddUser("alice@example.com"));
+
+        // Assert
+        Assert.IsType<DbUpdateException>(exception);
+    }
+
+    [Fact]
+    public void DateTimes_ShouldRoundTripAsUtc()
+    {
+        // Arrange
+        using var database = new SaasTestDatabase();
+        var alice = database.AddUser("alice@example.com");
+        var analyzedAt = new DateTime(2026, 12, 10, 15, 30, 0, DateTimeKind.Utc);
+        using (var context = database.CreateContext(0))
+        {
+            var job = NewJob(alice, "https://jobs/1");
+            job.AnalyzedAt = analyzedAt;
+            context.UserJobs.Add(job);
+            context.SaveChanges();
+        }
+
+        // Act
+        using var aliceContext = database.CreateContext(alice);
+        var stored = aliceContext.UserJobs.AsNoTracking().Single();
+
+        // Assert
+        Assert.Equal(DateTimeKind.Utc, stored.AnalyzedAt.Kind);
+        Assert.Equal(analyzedAt, stored.AnalyzedAt);
+    }
+
+    private static UserJob NewJob(long userId, string url) => new()
+    {
+        UserId = userId,
+        JobUrl = url,
+        Title = "Dev",
+        Company = "ACME",
+        Location = "Remote",
+        Status = ApplicationStatus.Applied,
+        AnalyzedAt = DateTime.UtcNow
+    };
+}

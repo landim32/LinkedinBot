@@ -1,4 +1,5 @@
 using LinkedinBot.Api.Handlers;
+using LinkedinBot.Api.Middleware;
 using LinkedinBot.DTO.Models;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
@@ -56,6 +57,15 @@ public static class ApiSetup
             app.UseSwaggerUI();
         }
 
+        return app;
+    }
+
+    /// <summary>
+    /// Current SaaS user of the request, from the JWT "sub" claim. Must be placed after UseAuthentication().
+    /// </summary>
+    public static WebApplication UseApiCurrentUser(this WebApplication app)
+    {
+        app.UseMiddleware<CurrentUserMiddleware>();
         return app;
     }
 }
