@@ -577,6 +577,37 @@ environment:
 
 ---
 
+## 🌐 SaaS API (in development)
+
+`LinkedinBot.Api` is the base of a SaaS version, added **alongside** the bot — the Console and Worker modes above keep working exactly as before.
+
+### Configuration
+
+```bash
+cp LinkedinBot.Api/appsettings.example.json LinkedinBot.Api/appsettings.json
+```
+
+- `Swagger:Enabled` — Swagger outside Development (always on in Development).
+- The shared bot sections (`OpenAI`, `DataConnection`, `Browser`) are the same as the Worker's.
+
+### Run
+
+```bash
+dotnet run --project LinkedinBot.Api            # local
+docker compose --profile api up --build         # Docker (port 8080)
+```
+
+Swagger UI at `/swagger` (always in Development; elsewhere with `Swagger:Enabled=true` — in Docker, `SWAGGER_ENABLED=true docker compose --profile api up`), health check at `/health`.
+
+Unexpected errors return `500` with a generic `{ "message" }` (details only in the logs); business errors return their HTTP status with `{ "message" }`.
+
+### Tests
+
+```bash
+dotnet test LinkedinBot.Tests       # unit tests
+dotnet test LinkedinBot.ApiTests    # API tests against a running API (ApiBaseUrl, default http://localhost:5000)
+```
+
 ## 🔄 How It Works
 
 ### Application Flow

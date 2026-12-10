@@ -39,6 +39,25 @@ services:
       - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
       - JobSearch__InteractivePrompt=false
 
+  api:
+    build:
+      context: .
+      args:
+        PROJECT: LinkedinBot.Api
+    container_name: linkedinbot-api
+    restart: unless-stopped
+    # SaaS API: opt-in, so "docker compose up" keeps starting only Postgres + Worker.
+    profiles:
+      - api
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./LinkedinBot.Api/appsettings.json:/app/appsettings.json:ro
+      - api-logs:/app/logs
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - Swagger__Enabled=${SWAGGER_ENABLED:-false}
+
   # Console service (for local development with interactive prompt)
   linkedinbot:
     build:
@@ -66,3 +85,4 @@ volumes:
   worker-logs:
   console-userdata:
   console-logs:
+  api-logs:
