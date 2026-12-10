@@ -1,3 +1,7 @@
+using System.Text;
+using LinkedinBot.Domain.Saas.Repositories.Interfaces;
+using LinkedinBot.Domain.Saas.Services;
+using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.AppServices;
@@ -50,6 +54,36 @@ public static class SaasInitializer
         services.AddHealthChecks().AddDbContextCheck<SaasDbContext>("database");
 
         return services;
+    }
+
+    /// <summary>
+    /// Registers the account services of the API (skill dotnet-auth): <see cref="JwtSettings"/> (validated here, so
+    /// the API does not start without a valid Jwt:Secret), password hashing, JWT signing, the user repository and
+    /// <see cref="IAuthService"/>. Must run after <see cref="RegisterSaas"/>. The host only adds the JWT bearer
+    /// pipeline (it reads the same <see cref="JwtSettings"/>).
+    /// </summary>
+    public static IServiceCollection RegisterSaasAuth(this IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(JwtSettings.SectionName);
+        ValidateJwtSettings(section.Get<JwtSettings>() ?? new JwtSettings());
+        services.Configure<JwtSettings>(section);
+
+        services.AddSingleton<IPasswordHashAppService, PasswordHashAppService>();
+        services.AddSingleton<IJwtTokenAppService, JwtTokenAppService>();
+        services.AddScoped<IUserRepository, SaasUserRepository>();
+        services.AddScoped<IAuthService, AuthService>();
+
+        return services;
+    }
+
+    /// <summary>Fail fast: Jwt:Secret with at least 32 bytes and a positive Jwt:ExpirationDays.</summary>
+    public static void ValidateJwtSettings(JwtSettings settings)
+    {
+        if (Encoding.UTF8.GetByteCount(settings.Secret ?? string.Empty) < JwtSettings.MIN_SECRET_BYTES)
+            throw new InvalidOperationException(
+                $"Jwt:Secret must have at least {JwtSettings.MIN_SECRET_BYTES} bytes. Set the Jwt__Secret variable.");
+        if (settings.ExpirationDays <= 0)
+            throw new InvalidOperationException("Jwt:ExpirationDays must be greater than zero.");
     }
 
     /// <summary>
