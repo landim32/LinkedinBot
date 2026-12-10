@@ -101,8 +101,8 @@ public static class ApiSetup
     }
 
     /// <summary>
-    /// Brute-force protection of register/login (<see cref="RateLimitSettings"/>), per client IP. The IP comes from
-    /// X-Forwarded-For (UseForwardedHeaders runs first), so clients behind the proxy get their own bucket.
+    /// Rate limits (<see cref="RateLimitSettings"/>): brute-force protection of register/login per client IP (from
+    /// X-Forwarded-For: UseForwardedHeaders runs first), and resume upload/regeneration (AI cost) per user.
     /// </summary>
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
@@ -117,6 +117,17 @@ public static class ApiSetup
                 return RateLimitPartition.GetFixedWindowLimiter(
                     context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                     _ => new FixedWindowRateLimiterOptions { PermitLimit = permitLimit, Window = TimeSpan.FromMinutes(1) });
+            });
+            options.AddPolicy(RateLimitPolicies.RESUME, context =>
+            {
+                var permitLimit = context.RequestServices.GetRequiredService<IOptions<RateLimitSettings>>().Value.ResumePer10Minutes;
+                // Authenticated endpoints: the user from the token (UseAuthentication runs first).
+                var partition = context.User.FindFirst("sub")?.Value is { } sub
+                    ? $"user:{sub}"
+                    : $"ip:{context.Connection.RemoteIpAddress}";
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partition,
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = permitLimit, Window = TimeSpan.FromMinutes(10) });
             });
         });
 

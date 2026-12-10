@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using FluentValidation;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
@@ -5,11 +6,14 @@ using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Saas.Validators;
 using LinkedinBot.DTO.Models;
+using LinkedinBot.DTO.Resumes;
 using LinkedinBot.DTO.SearchPreferences;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.AppServices;
 using LinkedinBot.Infra.Saas.Data;
 using LinkedinBot.Infra.Saas.Repositories;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,7 +30,8 @@ public static class SaasInitializer
 {
     /// <summary>
     /// Registers the SaaS database ("saas" schema), the scoped current user, the per-user job history, the
-    /// per-user search preferences (repository, validator and service) and the database health check. Must run after <see cref="Initializer.RegisterServices"/>: it replaces the local
+    /// per-user search preferences (repository, validator and service), the resume (repository, validator, service,
+    /// file storage, PDF/AI conversion and the encryption at rest) and the database health check. Must run after <see cref="Initializer.RegisterServices"/>: it replaces the local
     /// job history with the SaaS one and throws if the local one is not registered yet.
     /// </summary>
     public static IServiceCollection RegisterSaas(this IServiceCollection services, IConfiguration configuration)
@@ -59,6 +64,16 @@ public static class SaasInitializer
         services.AddScoped<IValidator<SearchPreferenceInsertInfo>, SearchPreferenceInsertInfoValidator>();
         services.AddScoped<ISearchPreferenceService, SearchPreferenceService>();
 
+        // Resume (#7): PDF upload, text extraction, AI Markdown; content encrypted at rest per user.
+        services.Configure<ResumeUploadSettings>(configuration.GetSection(ResumeUploadSettings.SectionName));
+        services.Configure<FileStorageSettings>(configuration.GetSection(FileStorageSettings.SectionName));
+        services.AddScoped<IResumeRepository, SaasResumeRepository>();
+        services.AddScoped<IValidator<ResumeMarkdownUpdateInfo>, ResumeMarkdownUpdateInfoValidator>();
+        services.AddScoped<IResumeService, ResumeService>();
+        services.AddSingleton<IFileStorageAppService, LocalFileStorageAppService>();
+        services.AddSingleton<IResumeTextAppService, PdfResumeTextAppService>();
+        services.AddSaasDataProtection();
+
         services.AddHealthChecks().AddDbContextCheck<SaasDbContext>("database");
 
         return services;
@@ -82,6 +97,56 @@ public static class SaasInitializer
         services.AddScoped<IAuthService, AuthService>();
 
         return services;
+    }
+
+    /// <summary>
+    /// Data Protection for the encryption at rest of users' data: application "LinkedinBot.Saas", key ring in the SaaS
+    /// database (shared by every instance and restart). The key encryption is added by
+    /// <see cref="RegisterSaasKeyEncryption"/>.
+    /// </summary>
+    private static void AddSaasDataProtection(this IServiceCollection services)
+    {
+        services.AddDataProtection().SetApplicationName(UserDataProtector.ROOT_PURPOSE);
+        services.AddSingleton<IConfigureOptions<KeyManagementOptions>>(sp =>
+            new ConfigureOptions<KeyManagementOptions>(options =>
+                options.XmlRepository = new SaasDataProtectionKeyRepository(sp.GetRequiredService<IServiceScopeFactory>())));
+        services.AddSingleton<IUserDataProtector, UserDataProtector>();
+    }
+
+    /// <summary>
+    /// Encrypts the Data Protection keys with the certificate DataProtection:CertificatePath, since they live next to
+    /// the ciphertext in the database. Required outside Development (fail fast); in Development without a certificate
+    /// the keys stay unencrypted and this returns false, so the host can warn. Must run after <see cref="RegisterSaas"/>.
+    /// </summary>
+    public static bool RegisterSaasKeyEncryption(this IServiceCollection services, IConfiguration configuration, bool isDevelopment)
+    {
+        var section = configuration.GetSection(DataProtectionSettings.SectionName);
+        services.Configure<DataProtectionSettings>(section);
+        var settings = section.Get<DataProtectionSettings>() ?? new DataProtectionSettings();
+
+        if (string.IsNullOrWhiteSpace(settings.CertificatePath))
+        {
+            if (isDevelopment)
+                return false;
+            throw new InvalidOperationException(
+                "DataProtection:CertificatePath is required outside Development: it encrypts the keys that protect " +
+                "the users' resumes. Set the DataProtection__CertificatePath variable.");
+        }
+
+        var certificate = LoadCertificate(settings);
+        services.AddDataProtection().ProtectKeysWithCertificate(certificate);
+        return true;
+    }
+
+    private static X509Certificate2 LoadCertificate(DataProtectionSettings settings)
+    {
+        if (!File.Exists(settings.CertificatePath))
+            throw new InvalidOperationException($"DataProtection:CertificatePath not found: {settings.CertificatePath}");
+        var certificate = new X509Certificate2(settings.CertificatePath,
+            string.IsNullOrEmpty(settings.CertificatePassword) ? null : settings.CertificatePassword);
+        if (!certificate.HasPrivateKey)
+            throw new InvalidOperationException("The DataProtection certificate must include its private key (PFX).");
+        return certificate;
     }
 
     /// <summary>Fail fast: Jwt:Secret with at least 32 bytes and a positive Jwt:ExpirationDays.</summary>

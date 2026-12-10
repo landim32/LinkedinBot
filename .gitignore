@@ -48,3 +48,10 @@ debug/
 
 # Local backups of personal files (appsettings, resume, job history)
 *.bak-*
+
+# SaaS uploaded files (users' resumes) from local runs of the API
+**/data/files/
+
+# SaaS secrets (Data Protection certificate)
+**/secrets/
+*.pfx

@@ -242,6 +242,102 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                     b.ToTable("user_jobs", "saas");
                 });
 
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.UserResume", b =>
+                {
+                    b.Property<long>("ResumeId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("resume_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("ResumeId"));
+
+                    b.Property<string>("EncryptedExtractedText")
+                        .IsRequired()
+                        .HasMaxLength(400172)
+                        .HasColumnType("character varying(400172)")
+                        .HasColumnName("encrypted_extracted_text");
+
+                    b.Property<string>("EncryptedFileName")
+                        .IsRequired()
+                        .HasMaxLength(1192)
+                        .HasColumnType("character varying(1192)")
+                        .HasColumnName("encrypted_file_name");
+
+                    b.Property<string>("EncryptedMarkdown")
+                        .IsRequired()
+                        .HasMaxLength(200172)
+                        .HasColumnType("character varying(200172)")
+                        .HasColumnName("encrypted_markdown");
+
+                    b.Property<bool>("MarkdownEditedByUser")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("markdown_edited_by_user");
+
+                    b.Property<bool>("MarkdownGeneratedByAi")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("markdown_generated_by_ai");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)")
+                        .HasColumnName("storage_key");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<DateTime>("UploadedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("uploaded_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("ResumeId")
+                        .HasName("resumes_pkey");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_resumes_user_id");
+
+                    b.ToTable("resumes", "saas");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Infra.Saas.Data.DataProtectionKey", b =>
+                {
+                    b.Property<long>("DataProtectionKeyId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("data_protection_key_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("DataProtectionKeyId"));
+
+                    b.Property<string>("FriendlyName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("friendly_name");
+
+                    b.Property<string>("Xml")
+                        .IsRequired()
+                        .HasMaxLength(20000)
+                        .HasColumnType("character varying(20000)")
+                        .HasColumnName("xml");
+
+                    b.HasKey("DataProtectionKeyId")
+                        .HasName("data_protection_keys_pkey");
+
+                    b.ToTable("data_protection_keys", "saas");
+                });
+
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.SearchPreference", b =>
                 {
                     b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
@@ -258,6 +354,15 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasForeignKey("UserId")
                         .IsRequired()
                         .HasConstraintName("fk_user_user_job");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.UserResume", b =>
+                {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_resume");
                 });
 #pragma warning restore 612, 618
         }

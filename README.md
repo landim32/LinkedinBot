@@ -592,6 +592,21 @@ cp LinkedinBot.Api/appsettings.example.json LinkedinBot.Api/appsettings.json
 - `Jwt:Secret` — **required**, at least 32 bytes (`openssl rand -base64 48`); in Docker set `JWT_SECRET` in `.env`. Never commit it.
 - `Jwt:ExpirationDays` — token lifetime (default `90`); `Jwt:Issuer` / `Jwt:Audience` default to `linkedinbot`.
 - `RateLimit:AuthPerMinute` — register/login requests per minute per client IP (default `10`).
+- `RateLimit:ResumePer10Minutes` — resume uploads + regenerations per user in 10 minutes (default `5`; each one calls the AI).
+- `ResumeUpload` — `MaxSizeBytes` (default 5 MB), `MaxPages` (`20`), `ExtractionTimeoutSeconds` (`20`), `MaxTextCharacters` sent to the AI (`30000`).
+- `FileStorage:LocalPath` — folder of the uploaded PDFs (default `./data/files`; the `api-data` volume in Docker).
+- `DataProtection:CertificatePath` / `CertificatePassword` — PFX (with private key) that encrypts the keys protecting the users' resumes. **Required outside Development** (the API does not start without it); never commit it. Create one with:
+
+  ```bash
+  mkdir -p LinkedinBot.Api/secrets
+  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=linkedinbot-dataprotection" \
+    -keyout /tmp/dp.key -out /tmp/dp.crt
+  openssl pkcs12 -export -inkey /tmp/dp.key -in /tmp/dp.crt -out LinkedinBot.Api/secrets/dataprotection.pfx \
+    -passout pass:"$DATA_PROTECTION_CERTIFICATE_PASSWORD" && rm /tmp/dp.key /tmp/dp.crt
+  ```
+
+  Docker mounts `LinkedinBot.Api/secrets` read-only and reads the password from `DATA_PROTECTION_CERTIFICATE_PASSWORD` (`.env`). Keep a backup of the certificate: without it the stored resumes cannot be decrypted.
+- `OpenAI:Endpoint` — any OpenAI-compatible provider (e.g. Qwen) is also used for the resume conversion.
 - `Swagger:Enabled` — Swagger outside Development (always on in Development).
 - The shared bot sections (`OpenAI`, `DataConnection`, `Browser`) are the same as the Worker's.
 
@@ -642,6 +657,23 @@ All require `Authorization: Bearer {token}`. Another user's search answers `404`
 | `compatibilityThreshold` | `0.6` | 0 – 1 (minimum AI confidence to apply) |
 | `enabled` | `true` | |
 
+### Resume
+
+Each user has one resume (a new upload replaces it). The API reads the PDF text and converts it to Markdown with the AI. The user reviews and edits the Markdown, which the cloud bot will use instead of `resume.md` (#10). If the AI fails, the extracted text is kept and can be regenerated later.
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/resume` | Upload the PDF (multipart field `file`) → `201` (first) / `200` (replaced) |
+| `GET /api/resume` | The resume with its Markdown |
+| `PUT /api/resume/markdown` | `{ markdown }` → save the reviewed text (`400` if empty or over 50,000 characters) |
+| `POST /api/resume/markdown/regenerate` | Convert the PDF text again with the AI (discards edits); AI down → `503` |
+| `GET /api/resume/file` | Download the PDF |
+| `DELETE /api/resume` | Remove the resume and the PDF → `204` |
+
+All require `Authorization: Bearer {token}`; without a resume they answer `404`. Upload errors: no file `400`, too large `413`, not a PDF (checked by content) `415`, unreadable / no text (scanned) / too many pages `422`, upload rate limit `429`.
+
+The resume is a secret: the file name, extracted text, Markdown and the PDF itself are stored only **encrypted** (ASP.NET Core Data Protection, bound to the user), and never logged.
+
 ### Tests
 
 ```bash
@@ -649,7 +681,7 @@ dotnet test LinkedinBot.Tests       # unit tests
 dotnet test LinkedinBot.ApiTests    # API tests against a running API (ApiBaseUrl, default http://localhost:5000)
 ```
 
-The API tests log in with `Auth__Email` / `Auth__Password` (the account is registered on the first run). Start the API with a higher `RateLimit__AuthPerMinute` (e.g. `1000`) so the tests are not throttled:
+The API tests log in with `Auth__Email` / `Auth__Password` (the account is registered on the first run). Start the API with a higher `RateLimit__AuthPerMinute` (e.g. `1000`) and `RateLimit__ResumePer10Minutes` (e.g. `100`) so the tests are not throttled:
 
 ```bash
 export Auth__Email=apitests@example.com Auth__Password='choose-a-password'

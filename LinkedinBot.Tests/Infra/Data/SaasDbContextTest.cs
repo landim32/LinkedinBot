@@ -45,6 +45,8 @@ public class SaasDbContextTest
     [InlineData(typeof(User), "users", "user_id", "users_pkey")]
     [InlineData(typeof(UserJob), "user_jobs", "user_job_id", "user_jobs_pkey")]
     [InlineData(typeof(SearchPreference), "search_preferences", "search_preference_id", "search_preferences_pkey")]
+    [InlineData(typeof(UserResume), "resumes", "resume_id", "resumes_pkey")]
+    [InlineData(typeof(DataProtectionKey), "data_protection_keys", "data_protection_key_id", "data_protection_keys_pkey")]
     public void Model_ShouldUseBigintIdentityPrimaryKeys(Type type, string table, string column, string constraint)
     {
         // Arrange
@@ -72,6 +74,7 @@ public class SaasDbContextTest
         Assert.All(foreignKeys, fk => Assert.Equal(DeleteBehavior.ClientSetNull, fk.DeleteBehavior));
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_user_job");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_search_preference");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_resume");
     }
 
     [Fact]
@@ -100,6 +103,7 @@ public class SaasDbContextTest
     [Theory]
     [InlineData(typeof(UserJob), "user_jobs")]
     [InlineData(typeof(SearchPreference), "search_preferences")]
+    [InlineData(typeof(UserResume), "resumes")]
     public void Model_ShouldHaveUserIdAndQueryFilterOnUserOwnedEntities(Type type, string table)
     {
         // Arrange
@@ -121,6 +125,32 @@ public class SaasDbContextTest
         Assert.Equal("boolean", enabled.GetColumnType());
         Assert.Equal(true, enabled.GetDefaultValue());
         Assert.Equal(ValueGenerated.Never, enabled.ValueGenerated);
+    }
+
+    [Theory]
+    [InlineData(nameof(UserResume.MarkdownGeneratedByAi), true)]
+    [InlineData(nameof(UserResume.MarkdownEditedByUser), false)]
+    public void Model_ShouldDefaultResumeBooleans_ButAlwaysSendTheValue(string name, bool expected)
+    {
+        // Arrange
+        var property = BuildPostgresModel().FindEntityType(typeof(UserResume))!.FindProperty(name)!;
+
+        // Assert
+        Assert.Equal("boolean", property.GetColumnType());
+        Assert.Equal(expected, property.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, property.ValueGenerated);
+    }
+
+    [Fact]
+    public void Model_ShouldAllowOneResumePerUser()
+    {
+        // Arrange
+        var index = BuildPostgresModel().FindEntityType(typeof(UserResume))!.GetIndexes()
+            .Single(i => i.Properties.Single().Name == nameof(UserResume.UserId));
+
+        // Assert
+        Assert.True(index.IsUnique);
+        Assert.Equal("ix_resumes_user_id", index.GetDatabaseName());
     }
 
     [Fact]
