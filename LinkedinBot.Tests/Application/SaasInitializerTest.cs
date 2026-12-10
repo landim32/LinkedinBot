@@ -4,7 +4,9 @@ using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Saas.Validators;
+using LinkedinBot.DTO.Resumes;
 using LinkedinBot.DTO.SearchPreferences;
+using LinkedinBot.Infra.Saas.AppServices;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.Repositories;
 using Microsoft.Extensions.Configuration;
@@ -108,5 +110,71 @@ public class SaasInitializerTest
                 || d.ServiceType == typeof(ISearchPreferenceRepository)
                 || d.ServiceType == typeof(IValidator<SearchPreferenceInsertInfo>)),
             d => Assert.Equal(ServiceLifetime.Scoped, d.Lifetime));
+    }
+
+    [Fact]
+    public void RegisterSaas_ShouldRegisterTheResumeServices()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<IJobHistoryAppService>());
+        services.RegisterSaas(Configuration("Host=db"));
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var scope = provider.CreateScope();
+
+        // Act
+        var service = scope.ServiceProvider.GetRequiredService<IResumeService>();
+
+        // Assert
+        Assert.IsType<ResumeService>(service);
+        Assert.IsType<SaasResumeRepository>(scope.ServiceProvider.GetRequiredService<IResumeRepository>());
+        Assert.IsType<ResumeMarkdownUpdateInfoValidator>(scope.ServiceProvider.GetRequiredService<IValidator<ResumeMarkdownUpdateInfo>>());
+        Assert.IsType<UserDataProtector>(provider.GetRequiredService<IUserDataProtector>());
+        Assert.IsType<LocalFileStorageAppService>(provider.GetRequiredService<IFileStorageAppService>());
+        Assert.IsType<PdfResumeTextAppService>(provider.GetRequiredService<IResumeTextAppService>());
+        Assert.All(
+            services.Where(d => d.ServiceType == typeof(IResumeService)
+                || d.ServiceType == typeof(IResumeRepository)
+                || d.ServiceType == typeof(IValidator<ResumeMarkdownUpdateInfo>)),
+            d => Assert.Equal(ServiceLifetime.Scoped, d.Lifetime));
+    }
+
+    [Fact]
+    public void RegisterSaasKeyEncryption_ShouldRequireACertificate_OutsideDevelopment()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        var exception = Record.Exception(() => services.RegisterSaasKeyEncryption(Configuration("Host=db"), isDevelopment: false));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+    }
+
+    [Fact]
+    public void RegisterSaasKeyEncryption_ShouldAllowUnencryptedKeys_OnlyInDevelopment()
+    {
+        // Act
+        var encrypted = new ServiceCollection().RegisterSaasKeyEncryption(Configuration("Host=db"), isDevelopment: true);
+
+        // Assert
+        Assert.False(encrypted);
+    }
+
+    [Fact]
+    public void RegisterSaasKeyEncryption_ShouldFail_WhenTheCertificateFileIsMissing()
+    {
+        // Arrange
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["DataProtection:CertificatePath"] = "/missing/cert.pfx" })
+            .Build();
+
+        // Act
+        var exception = Record.Exception(() => new ServiceCollection().RegisterSaasKeyEncryption(configuration, isDevelopment: true));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
     }
 }

@@ -28,6 +28,12 @@ public class SaasDbContext : DbContext
     /// <summary>Job searches per user (what the local bot reads from appsettings "JobSearch").</summary>
     public DbSet<SearchPreference> SearchPreferences { get; set; } = null!;
 
+    /// <summary>Current resume per user (content encrypted, see <see cref="UserResume"/>).</summary>
+    public DbSet<UserResume> Resumes { get; set; } = null!;
+
+    /// <summary>Data Protection key ring (not user-owned; read by SaasDataProtectionKeyRepository).</summary>
+    public DbSet<DataProtectionKey> DataProtectionKeys { get; set; } = null!;
+
     /// <summary>Evaluated per query, so each context instance filters by its own user.</summary>
     public long CurrentUserId => _currentUser.UserId;
 
@@ -128,6 +134,44 @@ public class SaasDbContext : DbContext
             entity.HasIndex(e => e.UserId).HasDatabaseName("ix_search_preferences_user_id");
 
             entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+
+        modelBuilder.Entity<UserResume>(entity =>
+        {
+            entity.ToTable("resumes");
+            entity.HasKey(e => e.ResumeId).HasName("resumes_pkey");
+            entity.Property(e => e.ResumeId).HasColumnName("resume_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.EncryptedFileName).HasColumnName("encrypted_file_name").HasMaxLength(UserResume.ENCRYPTED_FILE_NAME_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.StorageKey).HasColumnName("storage_key").HasMaxLength(UserResume.STORAGE_KEY_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.SizeBytes).HasColumnName("size_bytes").IsRequired();
+            entity.Property(e => e.EncryptedExtractedText).HasColumnName("encrypted_extracted_text").HasMaxLength(UserResume.ENCRYPTED_EXTRACTED_TEXT_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.EncryptedMarkdown).HasColumnName("encrypted_markdown").HasMaxLength(UserResume.ENCRYPTED_MARKDOWN_MAX_LENGTH).IsRequired();
+            // DEFAULT in the database; EF always sends the value (no sentinel problem with "false").
+            entity.Property(e => e.MarkdownGeneratedByAi).HasColumnName("markdown_generated_by_ai").HasDefaultValue(true).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.MarkdownEditedByUser).HasColumnName("markdown_edited_by_user").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.UploadedAt).HasColumnName("uploaded_at").IsRequired();
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_user_resume")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            // One current resume per user (a new upload replaces it).
+            entity.HasIndex(e => e.UserId).IsUnique().HasDatabaseName("ix_resumes_user_id");
+
+            entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+
+        modelBuilder.Entity<DataProtectionKey>(entity =>
+        {
+            entity.ToTable("data_protection_keys");
+            entity.HasKey(e => e.DataProtectionKeyId).HasName("data_protection_keys_pkey");
+            entity.Property(e => e.DataProtectionKeyId).HasColumnName("data_protection_key_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.FriendlyName).HasColumnName("friendly_name").HasMaxLength(DataProtectionKey.FRIENDLY_NAME_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Xml).HasColumnName("xml").HasMaxLength(DataProtectionKey.XML_MAX_LENGTH).IsRequired();
         });
     }
 

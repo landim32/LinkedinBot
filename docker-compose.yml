@@ -57,11 +57,19 @@ services:
     volumes:
       - ./LinkedinBot.Api/appsettings.json:/app/appsettings.json:ro
       - api-logs:/app/logs
+      # Users' resume PDFs (encrypted). TODO(deploy): production storage not decided yet.
+      - api-data:/app/data
+      # Data Protection certificate (encrypts the keys that protect users' data); never in Git or in the image.
+      - ./LinkedinBot.Api/secrets:/app/secrets:ro
     environment:
       - ASPNETCORE_URLS=http://+:8080
       - Swagger__Enabled=${SWAGGER_ENABLED:-false}
       # Required by the API (it does not start without it): at least 32 bytes, e.g. `openssl rand -base64 48`, in .env (JWT_SECRET), never in Git.
       - Jwt__Secret=${JWT_SECRET:-}
+      - FileStorage__LocalPath=/app/data/files
+      # Required outside Development: PFX with private key, e.g. created with openssl (see README).
+      - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
+      - DataProtection__CertificatePassword=${DATA_PROTECTION_CERTIFICATE_PASSWORD:-}
       - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
       - DataConnection__Provider=postgres
       - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
@@ -94,3 +102,4 @@ volumes:
   console-userdata:
   console-logs:
   api-logs:
+  api-data:
