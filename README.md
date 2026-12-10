@@ -589,6 +589,9 @@ cp LinkedinBot.Api/appsettings.example.json LinkedinBot.Api/appsettings.json
 
 - `SaasDatabase:ConnectionString` — Postgres for the SaaS (can be the same server/database as the Worker: everything goes in the `saas` schema).
 - `SaasDatabase:ApplyMigrationsOnStartup` — apply the SaaS migrations when the API starts (default `true`; set `false` with several replicas and migrate once before the rollout).
+- `Jwt:Secret` — **required**, at least 32 bytes (`openssl rand -base64 48`); in Docker set `JWT_SECRET` in `.env`. Never commit it.
+- `Jwt:ExpirationDays` — token lifetime (default `90`); `Jwt:Issuer` / `Jwt:Audience` default to `linkedinbot`.
+- `RateLimit:AuthPerMinute` — register/login requests per minute per client IP (default `10`).
 - `Swagger:Enabled` — Swagger outside Development (always on in Development).
 - The shared bot sections (`OpenAI`, `DataConnection`, `Browser`) are the same as the Worker's.
 
@@ -601,6 +604,16 @@ docker compose --profile api up --build         # Docker (port 8080)
 
 Swagger UI at `/swagger` (always in Development; elsewhere with `Swagger:Enabled=true` — in Docker, `SWAGGER_ENABLED=true docker compose --profile api up`), health check at `/health`.
 
+### Authentication
+
+| Endpoint | Auth | Description |
+|---|---|---|
+| `POST /api/auth/register` | — | `{ name, email, password }` (password ≥ 8) → `201 { token, expiresAt, user }`; e-mail in use → `409` |
+| `POST /api/auth/login` | — | `{ email, password }` → `200 { token, expiresAt, user }`; invalid → `401` |
+| `GET /api/auth/me` | Bearer | the logged-in user |
+
+Send `Authorization: Bearer {token}`. Tokens last 90 days; there is no refresh token — log in again when it expires (`401`).
+
 Unexpected errors return `500` with a generic `{ "message" }` (details only in the logs); business errors return their HTTP status with `{ "message" }`.
 
 ### Tests
@@ -608,6 +621,13 @@ Unexpected errors return `500` with a generic `{ "message" }` (details only in t
 ```bash
 dotnet test LinkedinBot.Tests       # unit tests
 dotnet test LinkedinBot.ApiTests    # API tests against a running API (ApiBaseUrl, default http://localhost:5000)
+```
+
+The API tests log in with `Auth__Email` / `Auth__Password` (the account is registered on the first run). Start the API with a higher `RateLimit__AuthPerMinute` (e.g. `1000`) so the tests are not throttled:
+
+```bash
+export Auth__Email=apitests@example.com Auth__Password='choose-a-password'
+dotnet test LinkedinBot.ApiTests
 ```
 
 ## 🔄 How It Works

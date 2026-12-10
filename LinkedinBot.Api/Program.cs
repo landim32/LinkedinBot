@@ -16,12 +16,15 @@ try
     });
 
     // Shared bot services (same wiring as Console/Worker), then the SaaS layer on top: separate database
-    // ("saas" schema), current user, per-user job history and database health check.
+    // ("saas" schema), current user, per-user job history, accounts (JWT) and database health check.
     builder.Services.RegisterServices(builder.Configuration);
     builder.Services.RegisterSaas(builder.Configuration);
+    builder.Services.RegisterSaasAuth(builder.Configuration);
 
     // Host-only (ASP.NET Core) wiring: Extensions/ApiSetup.cs
     builder.Services.AddApiControllers(builder.Configuration);
+    builder.Services.AddApiAuthentication();
+    builder.Services.AddApiRateLimiting(builder.Configuration);
 
     var app = builder.Build();
 
@@ -32,7 +35,10 @@ try
     app.UseExceptionHandler();
     app.UseSerilogRequestLogging();
     app.UseApiSwagger();
-    app.UseApiCurrentUser();
+    app.UseAuthentication();
+    app.UseApiCurrentUser(); // needs the authenticated principal
+    app.UseAuthorization();
+    app.UseRateLimiter();
 
     app.MapHealthChecks("/health");
     app.MapControllers();

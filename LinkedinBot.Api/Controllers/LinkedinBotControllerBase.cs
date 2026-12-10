@@ -1,3 +1,4 @@
+using LinkedinBot.Api.Extensions;
 using LinkedinBot.DTO.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,6 +12,9 @@ namespace LinkedinBot.Api.Controllers;
 [ApiController]
 public abstract class LinkedinBotControllerBase : ControllerBase
 {
+    /// <summary>Logged-in user (JWT "sub"); throws UnauthorizedException (401) without one.</summary>
+    protected long CurrentUserId => User.GetUserId();
+
     protected async Task<IActionResult> Execute(Func<Task<IActionResult>> action)
     {
         try
