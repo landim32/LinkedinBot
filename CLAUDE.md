@@ -109,12 +109,24 @@ The SaaS is built **on top of** the local bot without changing it: Console/Worke
 
 | Project / file | Role |
 |---|---|
-| **Api** | ASP.NET Core host. `Program.cs` — `RegisterServices()` + health check + Swagger; `Extensions/ApiSetup.cs` — controllers + Swagger. `Controllers/` — thin controllers deriving from `LinkedinBotControllerBase` (`Execute` maps `AppException` → HTTP status + `{ message }`), e.g. `VersionController` |
-| **DTO** | Business exceptions in `Exceptions/AppExceptions.cs` |
+| **Api** | ASP.NET Core host. `Program.cs` — `RegisterServices()` + host pipeline (forwarded headers, exception handler, Swagger, `/health`); `Extensions/ApiSetup.cs` — controllers, Swagger (`SwaggerSettings`), `GlobalExceptionHandler`, `ForwardedHeadersOptions`, health checks. `Controllers/` — thin controllers deriving from `LinkedinBotControllerBase` (`Execute` maps `AppException` → HTTP status + `{ message }`, `ValidationException` → `ValidationProblemDetails`), e.g. `VersionController`. `Handlers/GlobalExceptionHandler.cs` — any other exception is logged at `Error` and answered with 500 + generic `{ message }` (never `ex.Message`) |
+| **DTO** | Business exceptions in `Exceptions/AppExceptions.cs`; API settings in `Models/ApiSettings.cs` (`SwaggerSettings`, section `Swagger`) |
+| **Tests** | `LinkedinBot.Tests` — xUnit + Moq unit tests (skill `dotnet-test`), folders mirror the source layers (`API/Controllers`, `API/Handlers`) |
+| **ApiTests** | `LinkedinBot.ApiTests` — xUnit + Flurl.Http + FluentAssertions against a running API (skill `dotnet-test-api`); `ApiBaseUrl` in `appsettings.Test.json` or env var. No login yet: add it to `ApiTestFixture` when the `dotnet-auth` endpoints arrive |
 
 - **ASP.NET Core dependencies stay in the Api** (Swagger): Console/Worker must keep needing only the .NET runtime.
+- **Swagger** is always on in Development; elsewhere only with `Swagger:Enabled=true` (`SWAGGER_ENABLED=true` in docker compose; default `false`).
+- **Exit code:** a fatal startup error is logged and the process exits with code 1.
 
 - **Docker:** service `api` is in the `api` profile (`docker compose --profile api up --build`), so the default `docker compose up` still starts only Postgres + Worker.
+
+### Tests
+
+```bash
+dotnet test LinkedinBot.Tests                   # unit tests
+dotnet run --project LinkedinBot.Api --no-launch-profile --urls http://localhost:5000  # in another terminal
+dotnet test LinkedinBot.ApiTests                # API tests (ApiBaseUrl, default http://localhost:5000)
+```
 
 ## Versioning
 

@@ -16,6 +16,8 @@ COPY LinkedinBot.Infra.Sqlite/LinkedinBot.Infra.Sqlite.csproj LinkedinBot.Infra.
 COPY LinkedinBot.Console/LinkedinBot.Console.csproj LinkedinBot.Console/
 COPY LinkedinBot.Worker/LinkedinBot.Worker.csproj LinkedinBot.Worker/
 COPY LinkedinBot.Api/LinkedinBot.Api.csproj LinkedinBot.Api/
+COPY LinkedinBot.Tests/LinkedinBot.Tests.csproj LinkedinBot.Tests/
+COPY LinkedinBot.ApiTests/LinkedinBot.ApiTests.csproj LinkedinBot.ApiTests/
 
 RUN dotnet restore
 

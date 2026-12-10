@@ -19,19 +19,14 @@ try
     builder.Services.RegisterServices(builder.Configuration);
 
     // Host-only (ASP.NET Core) wiring: Extensions/ApiSetup.cs
-    builder.Services.AddApiControllers();
-    builder.Services.AddHealthChecks();
+    builder.Services.AddApiControllers(builder.Configuration);
 
     var app = builder.Build();
 
+    app.UseForwardedHeaders();
+    app.UseExceptionHandler();
     app.UseSerilogRequestLogging();
-
-    // Swagger is always on in Development; elsewhere enable it with Swagger:Enabled=true.
-    if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
-    {
-        app.UseSwagger();
-        app.UseSwaggerUI();
-    }
+    app.UseApiSwagger();
 
     app.MapHealthChecks("/health");
     app.MapControllers();
@@ -41,6 +36,7 @@ try
 catch (Exception ex) when (ex is not HostAbortedException)
 {
     Log.Fatal(ex, "API terminated unexpectedly");
+    Environment.ExitCode = 1;
 }
 finally
 {

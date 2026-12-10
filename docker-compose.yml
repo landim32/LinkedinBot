@@ -56,7 +56,7 @@ services:
       - api-logs:/app/logs
     environment:
       - ASPNETCORE_URLS=http://+:8080
-      - Swagger__Enabled=true
+      - Swagger__Enabled=${SWAGGER_ENABLED:-false}
 
   # Console service (for local development with interactive prompt)
   linkedinbot:

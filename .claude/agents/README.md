@@ -13,3 +13,15 @@ Specialized agent definitions with scoped responsibilities
 Authoritative sources:
 - [.specify/memory/constitution.md](../.specify/memory/constitution.md)
 - [specs/001-repo-restructure-agents/contracts/agent-schema.md](../specs/001-repo-restructure-agents/contracts/agent-schema.md)
+
+## LinkedinBot
+
+These definitions come from `awesome-ai-skills` and were adjusted where they
+conflicted with the LinkedinBot constitution
+([.specify/memory/constitution.md](../../.specify/memory/constitution.md)),
+which prevails. The project is **backend only**, so only these agents apply:
+`analyst`, `dotnet-developer`, `qa-developer` and `devops-engineer`
+(see "Responsabilidades dos Agentes"). The others (`react-developer`,
+`dotnet-mobile-developer`, `ux-designer`, `social-media`,
+`music-compositor`) are kept only for parity with `awesome-ai-skills` and
+must not be used here.

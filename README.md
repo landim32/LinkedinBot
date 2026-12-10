@@ -597,7 +597,16 @@ dotnet run --project LinkedinBot.Api            # local
 docker compose --profile api up --build         # Docker (port 8080)
 ```
 
-Swagger UI at `/swagger` (always in Development; elsewhere with `Swagger:Enabled=true`), health check at `/health`.
+Swagger UI at `/swagger` (always in Development; elsewhere with `Swagger:Enabled=true` — in Docker, `SWAGGER_ENABLED=true docker compose --profile api up`), health check at `/health`.
+
+Unexpected errors return `500` with a generic `{ "message" }` (details only in the logs); business errors return their HTTP status with `{ "message" }`.
+
+### Tests
+
+```bash
+dotnet test LinkedinBot.Tests       # unit tests
+dotnet test LinkedinBot.ApiTests    # API tests against a running API (ApiBaseUrl, default http://localhost:5000)
+```
 
 ## 🔄 How It Works
 
