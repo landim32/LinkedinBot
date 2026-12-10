@@ -46,6 +46,7 @@ public class SaasDbContextTest
     [InlineData(typeof(UserJob), "user_jobs", "user_job_id", "user_jobs_pkey")]
     [InlineData(typeof(SearchPreference), "search_preferences", "search_preference_id", "search_preferences_pkey")]
     [InlineData(typeof(UserResume), "resumes", "resume_id", "resumes_pkey")]
+    [InlineData(typeof(LinkedInSession), "linkedin_sessions", "linkedin_session_id", "linkedin_sessions_pkey")]
     [InlineData(typeof(DataProtectionKey), "data_protection_keys", "data_protection_key_id", "data_protection_keys_pkey")]
     public void Model_ShouldUseBigintIdentityPrimaryKeys(Type type, string table, string column, string constraint)
     {
@@ -75,6 +76,7 @@ public class SaasDbContextTest
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_user_job");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_search_preference");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_resume");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_linkedin_session");
     }
 
     [Fact]
@@ -104,6 +106,7 @@ public class SaasDbContextTest
     [InlineData(typeof(UserJob), "user_jobs")]
     [InlineData(typeof(SearchPreference), "search_preferences")]
     [InlineData(typeof(UserResume), "resumes")]
+    [InlineData(typeof(LinkedInSession), "linkedin_sessions")]
     public void Model_ShouldHaveUserIdAndQueryFilterOnUserOwnedEntities(Type type, string table)
     {
         // Arrange
@@ -247,4 +250,21 @@ public class SaasDbContextTest
         Status = ApplicationStatus.Applied,
         AnalyzedAt = DateTime.UtcNow
     };
+
+    [Fact]
+    public void Model_ShouldAllowOneLinkedInSessionPerUser_StoringOnlyEncryptedSecrets()
+    {
+        // Arrange
+        var entity = BuildPostgresModel().FindEntityType(typeof(LinkedInSession))!;
+        var index = entity.GetIndexes().Single(i => i.Properties.Single().Name == nameof(LinkedInSession.UserId));
+        var store = StoreObjectIdentifier.Table("linkedin_sessions", SaasDbContext.Schema);
+        var secretColumns = entity.GetProperties().Where(p => p.ClrType == typeof(string))
+            .Select(p => p.GetColumnName(store)).ToList();
+
+        // Assert
+        Assert.True(index.IsUnique);
+        Assert.Equal("ix_linkedin_sessions_user_id", index.GetDatabaseName());
+        Assert.Equal(["encrypted_email", "encrypted_password", "encrypted_storage_state"], secretColumns.Order());
+        Assert.Null(entity.FindProperty(nameof(LinkedInSession.IsEmpty)));
+    }
 }

@@ -31,6 +31,9 @@ public class SaasDbContext : DbContext
     /// <summary>Current resume per user (content encrypted, see <see cref="UserResume"/>).</summary>
     public DbSet<UserResume> Resumes { get; set; } = null!;
 
+    /// <summary>LinkedIn session per user for the cloud bot (only ciphertext, see <see cref="LinkedInSession"/>).</summary>
+    public DbSet<LinkedInSession> LinkedInSessions { get; set; } = null!;
+
     /// <summary>Data Protection key ring (not user-owned; read by SaasDataProtectionKeyRepository).</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; } = null!;
 
@@ -161,6 +164,33 @@ public class SaasDbContext : DbContext
 
             // One current resume per user (a new upload replaces it).
             entity.HasIndex(e => e.UserId).IsUnique().HasDatabaseName("ix_resumes_user_id");
+
+            entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+
+        modelBuilder.Entity<LinkedInSession>(entity =>
+        {
+            entity.ToTable("linkedin_sessions");
+            entity.HasKey(e => e.LinkedInSessionId).HasName("linkedin_sessions_pkey");
+            entity.Property(e => e.LinkedInSessionId).HasColumnName("linkedin_session_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.EncryptedStorageState).HasColumnName("encrypted_storage_state").HasMaxLength(LinkedInSession.ENCRYPTED_STORAGE_STATE_MAX_LENGTH);
+            entity.Property(e => e.StorageStateExpiresAt).HasColumnName("storage_state_expires_at");
+            entity.Property(e => e.CookieCount).HasColumnName("cookie_count").IsRequired();
+            entity.Property(e => e.EncryptedEmail).HasColumnName("encrypted_email").HasMaxLength(LinkedInSession.ENCRYPTED_EMAIL_MAX_LENGTH);
+            entity.Property(e => e.EncryptedPassword).HasColumnName("encrypted_password").HasMaxLength(LinkedInSession.ENCRYPTED_PASSWORD_MAX_LENGTH);
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at").IsRequired();
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
+            entity.Ignore(e => e.IsEmpty);
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_user_linkedin_session")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            // One LinkedIn session per user.
+            entity.HasIndex(e => e.UserId).IsUnique().HasDatabaseName("ix_linkedin_sessions_user_id");
 
             entity.HasQueryFilter(e => e.UserId == CurrentUserId);
         });

@@ -56,4 +56,10 @@ public class DataProtectionSettings
     public string CertificatePath { get; set; } = string.Empty;
 
     public string CertificatePassword { get; set; } = string.Empty;
+
+    /// <summary>Data Protection requires keys to live at least a week.</summary>
+    public const int MIN_KEY_LIFETIME_DAYS = 7;
+
+    /// <summary>Key rotation: a new key is created every this many days (old keys keep decrypting).</summary>
+    public int KeyLifetimeDays { get; set; } = 90;
 }

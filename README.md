@@ -595,7 +595,7 @@ cp LinkedinBot.Api/appsettings.example.json LinkedinBot.Api/appsettings.json
 - `RateLimit:ResumePer10Minutes` — resume uploads + regenerations per user in 10 minutes (default `5`; each one calls the AI).
 - `ResumeUpload` — `MaxSizeBytes` (default 5 MB), `MaxPages` (`20`), `ExtractionTimeoutSeconds` (`20`), `MaxTextCharacters` sent to the AI (`30000`).
 - `FileStorage:LocalPath` — folder of the uploaded PDFs (default `./data/files`; the `api-data` volume in Docker).
-- `DataProtection:CertificatePath` / `CertificatePassword` — PFX (with private key) that encrypts the keys protecting the users' resumes. **Required outside Development** (the API does not start without it); never commit it. Create one with:
+- `DataProtection:CertificatePath` / `CertificatePassword` — PFX (with private key) that encrypts the keys protecting the users' resumes and LinkedIn sessions. **Required outside Development** (the API does not start without it); never commit it. Create one with:
 
   ```bash
   mkdir -p LinkedinBot.Api/secrets
@@ -606,6 +606,7 @@ cp LinkedinBot.Api/appsettings.example.json LinkedinBot.Api/appsettings.json
   ```
 
   Docker mounts `LinkedinBot.Api/secrets` read-only and reads the password from `DATA_PROTECTION_CERTIFICATE_PASSWORD` (`.env`). Keep a backup of the certificate: without it the stored resumes cannot be decrypted.
+- `DataProtection:KeyLifetimeDays` — key rotation: a new key every N days (default `90`, minimum `7`); older keys keep decrypting.
 - `OpenAI:Endpoint` — any OpenAI-compatible provider (e.g. Qwen) is also used for the resume conversion.
 - `Swagger:Enabled` — Swagger outside Development (always on in Development).
 - The shared bot sections (`OpenAI`, `DataConnection`, `Browser`) are the same as the Worker's.
@@ -673,6 +674,22 @@ Each user has one resume (a new upload replaces it). The API reads the PDF text 
 All require `Authorization: Bearer {token}`; without a resume they answer `404`. Upload errors: no file `400`, too large `413`, not a PDF (checked by content) `415`, unreadable / no text (scanned) / too many pages `422`, upload rate limit `429`.
 
 The resume is a secret: the file name, extracted text, Markdown and the PDF itself are stored only **encrypted** (ASP.NET Core Data Protection, bound to the user), and never logged.
+
+### LinkedIn session
+
+The cloud bot needs each user's LinkedIn session. The preferred way stores **no password**: the web panel or the browser extension sends the Playwright storage state with the user's LinkedIn cookies. Storing the LinkedIn e-mail/password is optional.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/linkedin-session` | Status: has storage state, `li_at` expiry, cookie count, has credentials, masked e-mail — never a secret |
+| `PUT /api/linkedin-session/storage-state` | Raw JSON body `{ "cookies": [...], "origins": [...] }` (Playwright storage state, up to 256 KB). Only `*.linkedin.com` cookies/origins are kept; the `li_at` login cookie is required |
+| `PUT /api/linkedin-session/credentials` | Optional `{ "email", "password" }` |
+| `DELETE /api/linkedin-session/credentials` | Remove only the e-mail/password → `204` |
+| `DELETE /api/linkedin-session` | Disconnect: remove everything → `204` |
+
+All require `Authorization: Bearer {token}`; without a session they answer `404`. Errors: not a storage state, no `li_at` or already expired `400`; body over 256 KB `413`; invalid credentials `400` (validation problem).
+
+Everything is stored only **encrypted** (ASP.NET Core Data Protection, bound to the user and the field: a value copied to another account cannot be decrypted); the password and the cookies are never returned by the API nor written to logs. Keys rotate every `DataProtection:KeyLifetimeDays` (default 90); data encrypted with an older key is encrypted again with the current one when read. If the certificate or the keys are lost, the stored sessions cannot be decrypted and users must reconnect.
 
 ### Tests
 
