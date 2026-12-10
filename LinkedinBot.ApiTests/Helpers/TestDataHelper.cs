@@ -1,3 +1,4 @@
+using System.Text;
 using LinkedinBot.DTO.Auth;
 using LinkedinBot.DTO.SearchPreferences;
 
@@ -22,4 +23,36 @@ public static class TestDataHelper
         Name = name ?? $"API test {Guid.NewGuid():N}"[..20],
         Keywords = ".NET developer"
     };
+
+    /// <summary>
+    /// A valid one-page PDF with <paramref name="text"/> (Helvetica), with a correct xref table, so the API can extract
+    /// the text. Only ASCII without parentheses or backslashes.
+    /// </summary>
+    public static byte[] NewResumePdf(string text = "Maria Silva - Senior .NET Developer")
+    {
+        var content = $"BT /F1 12 Tf 50 700 Td ({text}) Tj ET";
+        string[] objects =
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            $"<< /Length {content.Length} >>\nstream\n{content}\nendstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+        ];
+
+        var pdf = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objects.Length; i++)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append($"{i + 1} 0 obj\n{objects[i]}\nendobj\n");
+        }
+
+        var xref = pdf.Length;
+        pdf.Append($"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n");
+        foreach (var offset in offsets)
+            pdf.Append($"{offset:D10} 00000 n \n");
+        pdf.Append($"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        return Encoding.ASCII.GetBytes(pdf.ToString());
+    }
 }

@@ -20,6 +20,8 @@ try
     builder.Services.RegisterServices(builder.Configuration);
     builder.Services.RegisterSaas(builder.Configuration);
     builder.Services.RegisterSaasAuth(builder.Configuration);
+    if (!builder.Services.RegisterSaasKeyEncryption(builder.Configuration, builder.Environment.IsDevelopment()))
+        Log.Warning("DataProtection:CertificatePath not set: Data Protection keys are stored unencrypted (Development only).");
 
     // Host-only (ASP.NET Core) wiring: Extensions/ApiSetup.cs
     builder.Services.AddApiControllers(builder.Configuration);

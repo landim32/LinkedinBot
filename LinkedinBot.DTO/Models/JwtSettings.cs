@@ -15,11 +15,16 @@ public class JwtSettings
     public int ExpirationDays { get; set; } = DEFAULT_EXPIRATION_DAYS;
 }
 
-/// <summary>Brute-force protection of api/auth. Section "RateLimit".</summary>
+/// <summary>Rate limits of the API. Section "RateLimit".</summary>
 public class RateLimitSettings
 {
     public const string SectionName = "RateLimit";
 
     /// <summary>Requests per minute per client IP on api/auth (register/login/me). Default: 10.</summary>
     public int AuthPerMinute { get; set; } = 10;
+
+    /// <summary>
+    /// Resume uploads + Markdown regenerations per user in a 10-minute window (each one calls the AI). Default: 5.
+    /// </summary>
+    public int ResumePer10Minutes { get; set; } = 5;
 }
