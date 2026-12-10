@@ -691,6 +691,26 @@ All require `Authorization: Bearer {token}`; without a session they answer `404`
 
 Everything is stored only **encrypted** (ASP.NET Core Data Protection, bound to the user and the field: a value copied to another account cannot be decrypted); the password and the cookies are never returned by the API nor written to logs. Keys rotate every `DataProtection:KeyLifetimeDays` (default 90); data encrypted with an older key is encrypted again with the current one when read. If the certificate or the keys are lost, the stored sessions cannot be decrypted and users must reconnect.
 
+### Cloud bot (CloudWorker)
+
+`LinkedinBot.CloudWorker` runs the bot in the cloud, per user, with [Hangfire](https://www.hangfire.io/) (Postgres storage in its own `hangfire` schema of the SaaS database). Once a minute a dispatcher queues one run for each search that is due (`searchIntervalMinutes` after the previous one) of every user that is not paused and has a resume and a LinkedIn session — **one active run per user** at a time. Failed runs are retried (`BotQueue:MaxAttempts`, `RetryDelaysSeconds`) and, after the last attempt, kept as **dead-letter**. The browser cycle itself comes with #10 (until then a run ends as `Skipped`).
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/bot` | Pause switch, next run of each search and the latest 20 runs (`status`: `Queued`, `Running`, `Retrying`, `Succeeded`, `Skipped`, `DeadLetter`; `reason` is a fixed message, never error details) |
+| `POST /api/bot/pause` | Pause: no new runs; queued runs and retries are skipped; a run in progress finishes |
+| `POST /api/bot/resume` | Resume: due searches are queued again within a minute |
+
+All require `Authorization: Bearer {token}`.
+
+```bash
+cp LinkedinBot.CloudWorker/appsettings.example.json LinkedinBot.CloudWorker/appsettings.json
+dotnet run --project LinkedinBot.CloudWorker    # local (the API applies the SaaS migrations)
+docker compose --profile api up --build         # Docker: API + CloudWorker (--scale cloudworker=3 to scale)
+```
+
+`BotQueue` settings: `WorkerCount` (parallel runs per instance, default `2`), `MaxAttempts` (`3`), `RetryDelaysSeconds` (`[60, 300]`, the last one repeats), `RunTimeoutMinutes` (`30`), `MaxDispatchPerMinute` (`100`), `HangfireSchema` (`hangfire`). The CloudWorker needs the same `SaasDatabase` and `DataProtection` certificate as the API (it reads the users' LinkedIn sessions). A run that stays active longer than every attempt plus the retry delays and one hour is moved to dead-letter by the dispatcher, so a crashed worker never blocks a user.
+
 ### Tests
 
 ```bash

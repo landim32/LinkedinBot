@@ -191,4 +191,35 @@ public class SaasSearchPreferenceRepositoryTest : IDisposable
         Assert.False(SaasSearchPreferenceRepository.IsSerializationFailure(new DbUpdateException("save", unique)));
         Assert.False(SaasSearchPreferenceRepository.IsSerializationFailure(new InvalidOperationException()));
     }
+
+    [Fact]
+    public async Task DeleteAsync_ShouldKeepTheSearchsBotRunsAsHistory()
+    {
+        // Arrange
+        var alice = _database.AddUser("alice@example.com");
+        var preference = NewPreference();
+        await using (var context = _database.CreateContext(alice))
+        {
+            await new SaasSearchPreferenceRepository(context).InsertWithinLimitAsync(preference, 10);
+            context.BotRuns.Add(new BotRun
+            {
+                UserId = alice, SearchPreferenceId = preference.SearchPreferenceId, Status = BotRunStatus.Succeeded, QueuedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // Act
+        await using (var context = _database.CreateContext(alice))
+        {
+            var repository = new SaasSearchPreferenceRepository(context);
+            await repository.DeleteAsync((await repository.GetByIdAsync(preference.SearchPreferenceId))!);
+        }
+
+        // Assert
+        await using var check = _database.CreateContext(alice);
+        Assert.Empty(check.SearchPreferences.ToList());
+        var run = Assert.Single(check.BotRuns.AsNoTracking().ToList());
+        Assert.Null(run.SearchPreferenceId);
+        Assert.Equal(BotRunStatus.Succeeded, run.Status);
+    }
 }

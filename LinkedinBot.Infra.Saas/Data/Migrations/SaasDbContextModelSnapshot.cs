@@ -23,6 +23,110 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.BotRun", b =>
+                {
+                    b.Property<long>("BotRunId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("bot_run_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("BotRunId"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<string>("JobId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("job_id");
+
+                    b.Property<DateTime>("QueuedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("queued_at");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("reason");
+
+                    b.Property<long?>("SearchPreferenceId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("search_preference_id");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("status");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("BotRunId")
+                        .HasName("bot_runs_pkey");
+
+                    b.HasIndex("SearchPreferenceId")
+                        .HasDatabaseName("ix_bot_runs_search_preference_id");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("ix_bot_runs_status");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_bot_runs_user_id_active")
+                        .HasFilter("status IN (1, 2, 3)");
+
+                    b.HasIndex("UserId", "QueuedAt")
+                        .HasDatabaseName("ix_bot_runs_user_id_queued_at");
+
+                    b.ToTable("bot_runs", "saas");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.BotState", b =>
+                {
+                    b.Property<long>("BotStateId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("bot_state_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("BotStateId"));
+
+                    b.Property<bool>("Paused")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("paused");
+
+                    b.Property<DateTime?>("PausedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("paused_at");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("BotStateId")
+                        .HasName("bot_states_pkey");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_bot_states_user_id");
+
+                    b.ToTable("bot_states", "saas");
+                });
+
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>
                 {
                     b.Property<long>("LinkedInSessionId")
@@ -390,6 +494,29 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasName("data_protection_keys_pkey");
 
                     b.ToTable("data_protection_keys", "saas");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.BotRun", b =>
+                {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.SearchPreference", null)
+                        .WithMany()
+                        .HasForeignKey("SearchPreferenceId")
+                        .HasConstraintName("fk_search_preference_bot_run");
+
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_bot_run");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.BotState", b =>
+                {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_bot_state");
                 });
 
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>
