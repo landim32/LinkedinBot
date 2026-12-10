@@ -616,6 +616,32 @@ Send `Authorization: Bearer {token}`. Tokens last 90 days; there is no refresh t
 
 Unexpected errors return `500` with a generic `{ "message" }` (details only in the logs); business errors return their HTTP status with `{ "message" }`.
 
+### Search preferences
+
+In the SaaS each user configures their own job searches (up to 10) instead of the `JobSearch` section of `appsettings.json`. The local bot (Console/Worker) keeps reading `JobSearch` as before.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/search-preferences` | List the user's searches (oldest first) |
+| `GET /api/search-preferences/{id}` | Get one search |
+| `POST /api/search-preferences` | Create a search → `201`; 11th search → `409` |
+| `PUT /api/search-preferences/{id}` | Replace a search (omitted fields go back to the defaults) |
+| `DELETE /api/search-preferences/{id}` | Delete a search → `204` |
+
+All require `Authorization: Bearer {token}`. Another user's search answers `404`. Invalid fields answer `400` with the errors per field. Omitted optional fields get the same defaults as the local bot:
+
+| Field | Default | Rules |
+|---|---|---|
+| `name`, `keywords` | — | Required (up to 100 / 200 characters) |
+| `geoId` | `106057199` (Brazil) | LinkedIn location id, digits only |
+| `distance` | `25` | 0, 5, 10, 25, 50 or 100 |
+| `experienceLevel` | `4` | Comma separated 1–6 (1 internship … 6 executive), stored sorted |
+| `remoteFilter` | `2` | Comma separated 1–3 (1 on-site, 2 remote, 3 hybrid), stored sorted |
+| `salaryExpectation` | `15000` | 0 – 10,000,000 |
+| `searchIntervalMinutes` | `5` | 5 – 1440 |
+| `compatibilityThreshold` | `0.6` | 0 – 1 (minimum AI confidence to apply) |
+| `enabled` | `true` | |
+
 ### Tests
 
 ```bash

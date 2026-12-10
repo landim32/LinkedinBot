@@ -25,6 +25,9 @@ public class SaasDbContext : DbContext
     /// <summary>Jobs per user (the local bot's job history, owned by a user).</summary>
     public DbSet<UserJob> UserJobs { get; set; } = null!;
 
+    /// <summary>Job searches per user (what the local bot reads from appsettings "JobSearch").</summary>
+    public DbSet<SearchPreference> SearchPreferences { get; set; } = null!;
+
     /// <summary>Evaluated per query, so each context instance filters by its own user.</summary>
     public long CurrentUserId => _currentUser.UserId;
 
@@ -91,6 +94,38 @@ public class SaasDbContext : DbContext
 
             // The same job can be tracked by different users.
             entity.HasIndex(e => new { e.UserId, e.JobUrl }).IsUnique().HasDatabaseName("ix_user_jobs_user_id_job_url");
+
+            entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+
+        modelBuilder.Entity<SearchPreference>(entity =>
+        {
+            entity.ToTable("search_preferences");
+            entity.HasKey(e => e.SearchPreferenceId).HasName("search_preferences_pkey");
+            entity.Property(e => e.SearchPreferenceId).HasColumnName("search_preference_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.Name).HasColumnName("name").HasMaxLength(SearchPreference.NAME_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Keywords).HasColumnName("keywords").HasMaxLength(SearchPreference.KEYWORDS_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.GeoId).HasColumnName("geo_id").HasMaxLength(SearchPreference.GEO_ID_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.Distance).HasColumnName("distance").IsRequired();
+            entity.Property(e => e.ExperienceLevel).HasColumnName("experience_level").HasMaxLength(SearchPreference.EXPERIENCE_LEVEL_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.RemoteFilter).HasColumnName("remote_filter").HasMaxLength(SearchPreference.REMOTE_FILTER_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.SalaryExpectation).HasColumnName("salary_expectation").IsRequired();
+            entity.Property(e => e.SearchIntervalMinutes).HasColumnName("search_interval_minutes").IsRequired();
+            entity.Property(e => e.CompatibilityThreshold).HasColumnName("compatibility_threshold").IsRequired();
+            // DEFAULT true in the database; EF always sends the value (no sentinel problem with "false").
+            entity.Property(e => e.Enabled).HasColumnName("enabled").HasDefaultValue(true).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.NextRunAt).HasColumnName("next_run_at");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at").IsRequired();
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_user_search_preference")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            entity.HasIndex(e => e.UserId).HasDatabaseName("ix_search_preferences_user_id");
 
             entity.HasQueryFilter(e => e.UserId == CurrentUserId);
         });

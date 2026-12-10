@@ -1,4 +1,10 @@
+using FluentValidation;
 using LinkedinBot.Application;
+using LinkedinBot.Domain.Saas.Repositories.Interfaces;
+using LinkedinBot.Domain.Saas.Services;
+using LinkedinBot.Domain.Saas.Services.Interfaces;
+using LinkedinBot.Domain.Saas.Validators;
+using LinkedinBot.DTO.SearchPreferences;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.Repositories;
 using Microsoft.Extensions.Configuration;
@@ -77,5 +83,30 @@ public class SaasInitializerTest
         // Assert
         Assert.Equal(5, scope.ServiceProvider.GetRequiredService<ICurrentUserAccessor>().UserId);
         Assert.Equal(0, otherScope.ServiceProvider.GetRequiredService<ICurrentUserAccessor>().UserId);
+    }
+
+    [Fact]
+    public void RegisterSaas_ShouldRegisterTheSearchPreferenceServicesAsScoped()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<IJobHistoryAppService>());
+        services.RegisterSaas(Configuration("Host=db"));
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var scope = provider.CreateScope();
+
+        // Act
+        var service = scope.ServiceProvider.GetRequiredService<ISearchPreferenceService>();
+
+        // Assert
+        Assert.IsType<SearchPreferenceService>(service);
+        Assert.IsType<SaasSearchPreferenceRepository>(scope.ServiceProvider.GetRequiredService<ISearchPreferenceRepository>());
+        Assert.IsType<SearchPreferenceInsertInfoValidator>(scope.ServiceProvider.GetRequiredService<IValidator<SearchPreferenceInsertInfo>>());
+        Assert.All(
+            services.Where(d => d.ServiceType == typeof(ISearchPreferenceService)
+                || d.ServiceType == typeof(ISearchPreferenceRepository)
+                || d.ServiceType == typeof(IValidator<SearchPreferenceInsertInfo>)),
+            d => Assert.Equal(ServiceLifetime.Scoped, d.Lifetime));
     }
 }

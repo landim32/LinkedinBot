@@ -1,4 +1,5 @@
 using LinkedinBot.DTO.Auth;
+using LinkedinBot.DTO.SearchPreferences;
 
 namespace LinkedinBot.ApiTests.Helpers;
 
@@ -13,5 +14,12 @@ public static class TestDataHelper
         Name = "API Test User",
         Email = $"apitest-{Guid.NewGuid():N}@example.com",
         Password = PASSWORD
+    };
+
+    /// <summary>Search preference with only the required fields (the API fills the defaults).</summary>
+    public static SearchPreferenceInsertInfo NewSearchPreference(string? name = null) => new()
+    {
+        Name = name ?? $"API test {Guid.NewGuid():N}"[..20],
+        Keywords = ".NET developer"
     };
 }
