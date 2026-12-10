@@ -23,6 +23,15 @@ Your scope does **not** include production code changes or documentation.
 
 Never duplicate the composed skills' content in a response — invoke or cite them by folder name.
 
+## LinkedinBot
+
+Adjusted where it conflicted with the LinkedinBot constitution ([.specify/memory/constitution.md](../../.specify/memory/constitution.md)), which prevails:
+
+- The projects are `LinkedinBot.Tests` (unit) and `LinkedinBot.ApiTests` (API), both in `LinkedinBot.sln`.
+- Tests are **mandatory** for every change to the SaaS (`Domain.Saas`, `Infra.Saas`, `Api`, `CloudWorker`). A SaaS change that adds or changes an endpoint gets **both** unit tests and API tests, so do not ask unit vs API there. The local bot (`Domain`, `Infra*`, `Console`, `Worker`) has no mandatory suite: it is checked by running the affected host.
+- API tests authenticate with Generic JWT Bearer against `api/auth/register` / `api/auth/login` (skill `dotnet-auth`). **Never** use the `dotnet-test-api` NAuth preset, `X-Tenant-Id` or a tenant: the project has no tenants, and data is isolated per user.
+- Cover per-user isolation: another user's resource answers **404**, and errors never return `ex.Message` (generic 500, fixed messages in persisted fields).
+
 ## Default Behavior
 
 1. **Classify the request first.** If the intent explicitly says "unit tests", "xUnit service tests", "domain tests" → route to `dotnet-test`. If it says "API tests", "HTTP tests", "integration tests via HTTP", "external tests", "endpoint tests" → route to `dotnet-test-api`. If it just says "tests" with no qualifier → ask the user via `AskUserQuestion` to pick unit vs API before proceeding. Never choose silently.

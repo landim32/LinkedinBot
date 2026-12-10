@@ -18,6 +18,7 @@ COPY LinkedinBot.Worker/LinkedinBot.Worker.csproj LinkedinBot.Worker/
 COPY LinkedinBot.Domain.Saas/LinkedinBot.Domain.Saas.csproj LinkedinBot.Domain.Saas/
 COPY LinkedinBot.Infra.Saas/LinkedinBot.Infra.Saas.csproj LinkedinBot.Infra.Saas/
 COPY LinkedinBot.Api/LinkedinBot.Api.csproj LinkedinBot.Api/
+COPY LinkedinBot.CloudWorker/LinkedinBot.CloudWorker.csproj LinkedinBot.CloudWorker/
 COPY LinkedinBot.Tests/LinkedinBot.Tests.csproj LinkedinBot.Tests/
 COPY LinkedinBot.ApiTests/LinkedinBot.ApiTests.csproj LinkedinBot.ApiTests/
 

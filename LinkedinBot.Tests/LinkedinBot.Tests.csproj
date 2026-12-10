@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\LinkedinBot.Api\LinkedinBot.Api.csproj" />
     <ProjectReference Include="..\LinkedinBot.Application\LinkedinBot.Application.csproj" />
+    <ProjectReference Include="..\LinkedinBot.CloudWorker\LinkedinBot.CloudWorker.csproj" />
     <ProjectReference Include="..\LinkedinBot.Domain.Saas\LinkedinBot.Domain.Saas.csproj" />
     <ProjectReference Include="..\LinkedinBot.DTO\LinkedinBot.DTO.csproj" />
     <ProjectReference Include="..\LinkedinBot.Infra.Interfaces\LinkedinBot.Infra.Interfaces.csproj" />
