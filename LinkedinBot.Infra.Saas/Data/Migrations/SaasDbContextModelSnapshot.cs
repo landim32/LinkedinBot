@@ -23,6 +23,91 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.SearchPreference", b =>
+                {
+                    b.Property<long>("SearchPreferenceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("search_preference_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("SearchPreferenceId"));
+
+                    b.Property<double>("CompatibilityThreshold")
+                        .HasColumnType("double precision")
+                        .HasColumnName("compatibility_threshold");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<int>("Distance")
+                        .HasColumnType("integer")
+                        .HasColumnName("distance");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("enabled");
+
+                    b.Property<string>("ExperienceLevel")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("experience_level");
+
+                    b.Property<string>("GeoId")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("geo_id");
+
+                    b.Property<string>("Keywords")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("keywords");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTime?>("NextRunAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("next_run_at");
+
+                    b.Property<string>("RemoteFilter")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("remote_filter");
+
+                    b.Property<int>("SalaryExpectation")
+                        .HasColumnType("integer")
+                        .HasColumnName("salary_expectation");
+
+                    b.Property<int>("SearchIntervalMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("search_interval_minutes");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("SearchPreferenceId")
+                        .HasName("search_preferences_pkey");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_search_preferences_user_id");
+
+                    b.ToTable("search_preferences", "saas");
+                });
+
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.User", b =>
                 {
                     b.Property<long>("UserId")
@@ -155,6 +240,15 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasDatabaseName("ix_user_jobs_user_id_job_url");
 
                     b.ToTable("user_jobs", "saas");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.SearchPreference", b =>
+                {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_search_preference");
                 });
 
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.UserJob", b =>
