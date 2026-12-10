@@ -60,6 +60,8 @@ services:
     environment:
       - ASPNETCORE_URLS=http://+:8080
       - Swagger__Enabled=${SWAGGER_ENABLED:-false}
+      # Required by the API (it does not start without it): at least 32 bytes, e.g. `openssl rand -base64 48`, in .env (JWT_SECRET), never in Git.
+      - Jwt__Secret=${JWT_SECRET:-}
       - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
       - DataConnection__Provider=postgres
       - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
