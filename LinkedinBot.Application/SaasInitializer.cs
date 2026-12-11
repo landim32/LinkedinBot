@@ -7,6 +7,7 @@ using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Saas.Validators;
+using LinkedinBot.Domain.Services.Interfaces;
 using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.DTO.Resumes;
@@ -95,11 +96,14 @@ public static class SaasInitializer
     }
 
     /// <summary>
-    /// Cloud bot queue (LinkedinBot.CloudWorker only; must run after <see cref="RegisterSaas"/>): <see cref="BotQueueSettings"/>
-    /// (validated here, fail fast), the dispatcher's cross-user store, the dispatcher and run services, the bot cycle,
-    /// the Hangfire jobs and client with Postgres storage (schema BotQueue:HangfireSchema of the SaaS database) and the
-    /// retry / dead-letter policy. The host only adds the Hangfire server (<c>AddHangfireServer</c>). Each job runs in its
-    /// own DI scope and sets its user on the scoped <see cref="ICurrentUserContext"/> registered by RegisterSaas.
+    /// Cloud bot queue (LinkedinBot.CloudWorker only; must run after <see cref="Initializer.RegisterServices"/> and
+    /// <see cref="RegisterSaas"/>): <see cref="BotQueueSettings"/>, <see cref="CloudBrowserSettings"/> and the
+    /// Browser section (validated here, fail fast), the dispatcher's cross-user store, the dispatcher and run services,
+    /// the browser pool and the bot cycle, the Hangfire jobs and client with Postgres storage (schema
+    /// BotQueue:HangfireSchema of the SaaS database) and the retry / dead-letter policy. The host only adds the Hangfire
+    /// server (<c>AddHangfireServer</c>). Each job runs in its own DI scope and sets its user on the scoped
+    /// <see cref="ICurrentUserContext"/> registered by RegisterSaas; each bot cycle runs in a further scope whose
+    /// <see cref="CloudRunContext"/> feeds the user's settings to the local LinkedIn services.
     /// </summary>
     public static IServiceCollection RegisterCloudBot(this IServiceCollection services, IConfiguration configuration)
     {
@@ -111,6 +115,13 @@ public static class SaasInitializer
         ValidateBotQueueSettings(settings);
         services.Configure<BotQueueSettings>(section);
 
+        var browserSection = configuration.GetSection(CloudBrowserSettings.SectionName);
+        ValidateCloudBrowserSettings(
+            browserSection.Get<CloudBrowserSettings>() ?? new CloudBrowserSettings(),
+            configuration.GetSection(BrowserSettings.SectionName).Get<BrowserSettings>() ?? new BrowserSettings(),
+            settings);
+        services.Configure<CloudBrowserSettings>(browserSection);
+
         var connectionString = configuration
             .GetSection(SaasDatabaseSettings.SectionName)
             .GetValue<string>(nameof(SaasDatabaseSettings.ConnectionString));
@@ -119,8 +130,12 @@ public static class SaasInitializer
         services.AddScoped<IBotDispatchService, BotDispatchService>();
         services.AddScoped<IBotRunService, BotRunService>();
 
-        // The bot cycle itself (browser + LinkedIn) comes with the browser isolation issue (#10).
+        // The bot cycle (#10): one shared browser per instance, one isolated context per run.
+        services.AddSingleton<IBrowserPoolAppService, PlaywrightBrowserPoolAppService>();
         services.AddScoped<ICloudBotRunAppService, CloudBotRunAppService>();
+        services.AddScoped<CloudBotCycleAppService>();
+        services.AddScoped<ICloudJobRoutingService, CloudJobRoutingService>();
+        AddCloudRunSettings(services);
 
         services.AddScoped<BotRunJob>();
         services.AddScoped<DispatchDueSearchesJob>();
@@ -143,6 +158,47 @@ public static class SaasInitializer
                 new PostgreSqlStorageOptions { SchemaName = settings.HangfireSchema, PrepareSchemaIfNecessary = true }));
 
         return services;
+    }
+
+    /// <summary>
+    /// The local bot's LinkedIn services and AI analysis, unchanged, with the run's user settings: inside a cloud run
+    /// scope, <c>IOptions&lt;JobSearchSettings&gt;</c> / <c>IOptions&lt;LinkedInSettings&gt;</c> / <c>IOptions&lt;ResumeSettings&gt;</c>
+    /// come from the scoped <see cref="CloudRunContext"/> and <see cref="IChatGptService"/> reads the user's resume
+    /// (<see cref="SaasChatGptAppService"/>) instead of resume.md. The services keep their lifetimes (Transient) and are
+    /// resolved only in that scope.
+    /// </summary>
+    private static void AddCloudRunSettings(IServiceCollection services)
+    {
+        services.AddScoped<CloudRunContext>();
+        services.AddScoped<IOptions<JobSearchSettings>>(sp => Options.Create(sp.GetRequiredService<CloudRunContext>().JobSearch));
+        services.AddScoped<IOptions<LinkedInSettings>>(sp => Options.Create(sp.GetRequiredService<CloudRunContext>().LinkedIn));
+        services.AddScoped<IOptions<ResumeSettings>>(sp => Options.Create(sp.GetRequiredService<CloudRunContext>().Resume));
+        services.RemoveAll<IChatGptService>();
+        services.AddScoped<IChatGptService, SaasChatGptAppService>();
+    }
+
+    /// <summary>
+    /// Fail fast on browser settings the cloud cannot run with: Browser:Headless must be true (no screen), Browser:
+    /// SaveDiagnostics false (the files hold users' filled forms) and the watchdog longer than the run timeout.
+    /// </summary>
+    public static void ValidateCloudBrowserSettings(CloudBrowserSettings settings, BrowserSettings browser, BotQueueSettings queue)
+    {
+        if (!browser.Headless)
+            throw new InvalidOperationException("Browser:Headless must be true in the CloudWorker (set Browser__Headless=true).");
+        if (browser.SaveDiagnostics)
+            throw new InvalidOperationException(
+                "Browser:SaveDiagnostics must be false in the CloudWorker: the diagnostics hold users' personal data.");
+        if (settings.MaxConcurrentContexts < 1)
+            throw new InvalidOperationException("CloudBrowser:MaxConcurrentContexts must be at least 1.");
+        if (settings.ActionTimeoutSeconds < 1)
+            throw new InvalidOperationException("CloudBrowser:ActionTimeoutSeconds must be at least 1.");
+        if (settings.MaxContextMinutes <= queue.RunTimeoutMinutes)
+            throw new InvalidOperationException(
+                "CloudBrowser:MaxContextMinutes must be greater than BotQueue:RunTimeoutMinutes (the watchdog is the fallback).");
+        if (settings.MaxApplicationsPerRun < 1)
+            throw new InvalidOperationException("CloudBrowser:MaxApplicationsPerRun must be at least 1.");
+        if (settings.MaxFormSteps < 1)
+            throw new InvalidOperationException("CloudBrowser:MaxFormSteps must be at least 1.");
     }
 
     /// <summary>Fail fast on a BotQueue section that would break the queue.</summary>

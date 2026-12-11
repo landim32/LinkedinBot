@@ -78,13 +78,16 @@ services:
   # migrations and Hangfire creates its own "hangfire" schema. Same Data Protection certificate as the API (it reads
   # the users' LinkedIn sessions). Scale with "docker compose --profile api up --scale cloudworker=3" (no
   # container_name on purpose): Hangfire spreads the runs, the dispatcher runs once at a time and the database allows
-  # one active run per user. TODO(deploy): production secrets and scaling are not decided yet.
+  # one active run per user. Each instance runs one Chromium with up to CloudBrowser:MaxConcurrentContexts isolated
+  # contexts (one per run). TODO(deploy): production secrets and scaling are not decided yet.
   cloudworker:
     build:
       context: .
       args:
         PROJECT: LinkedinBot.CloudWorker
     restart: unless-stopped
+    # Chromium needs more shared memory than Docker's 64 MB default.
+    shm_size: "1gb"
     profiles:
       - api
     depends_on:
@@ -99,6 +102,11 @@ services:
     environment:
       - Browser__Headless=true
       - Browser__Channel=chromium
+      # Required false in the CloudWorker: the Easy Apply diagnostics hold users' personal data.
+      - Browser__SaveDiagnostics=false
+      # The image runs as root, where Chromium's sandbox cannot start: here the container is the isolation boundary.
+      # TODO(deploy): run as a non-root user with Chromium's seccomp profile and enable the sandbox in production.
+      - CloudBrowser__ChromiumSandbox=false
       - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
       - DataProtection__CertificatePassword=${DATA_PROTECTION_CERTIFICATE_PASSWORD:-}
       - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot

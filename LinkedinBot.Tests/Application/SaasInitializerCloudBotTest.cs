@@ -1,5 +1,8 @@
 using Hangfire;
 using LinkedinBot.Application;
+using LinkedinBot.Domain.Saas.Models;
+using LinkedinBot.Domain.Services.Interfaces;
+using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
@@ -19,7 +22,13 @@ public class SaasInitializerCloudBotTest
 {
     private static IConfiguration Configuration(Dictionary<string, string?>? extra = null)
     {
-        var values = new Dictionary<string, string?> { ["SaasDatabase:ConnectionString"] = "Host=db" };
+        var values = new Dictionary<string, string?>
+        {
+            ["SaasDatabase:ConnectionString"] = "Host=db",
+            // Required by the cloud bot (#10).
+            ["Browser:Headless"] = "true",
+            ["Browser:SaveDiagnostics"] = "false"
+        };
         foreach (var (key, value) in extra ?? [])
             values[key] = value;
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
@@ -131,6 +140,120 @@ public class SaasInitializerCloudBotTest
         var exception = Record.Exception(() => services.RegisterCloudBot(Configuration(new() { [key] = value })));
 
         // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+    }
+
+    [Theory]
+    [InlineData("Browser:Headless", "false")]
+    [InlineData("Browser:SaveDiagnostics", "true")]
+    [InlineData("CloudBrowser:MaxConcurrentContexts", "0")]
+    [InlineData("CloudBrowser:ActionTimeoutSeconds", "0")]
+    [InlineData("CloudBrowser:MaxContextMinutes", "30")]
+    [InlineData("CloudBrowser:MaxApplicationsPerRun", "0")]
+    [InlineData("CloudBrowser:MaxFormSteps", "0")]
+    public void RegisterCloudBot_ShouldFailFast_OnInvalidBrowserSettings(string key, string value)
+    {
+        // Arrange (BotQueue:RunTimeoutMinutes defaults to 30: the watchdog must be longer)
+        var services = SaasServices();
+
+        // Act
+        var exception = Record.Exception(() => services.RegisterCloudBot(Configuration(new() { [key] = value })));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+    }
+
+    [Fact]
+    public void RegisterCloudBot_ShouldFailFast_WhenTheBrowserSectionIsMissing()
+    {
+        // Arrange: Browser:Headless defaults to false (local Console)
+        var services = SaasServices();
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["SaasDatabase:ConnectionString"] = "Host=db" })
+            .Build();
+
+        // Act
+        var exception = Record.Exception(() => services.RegisterCloudBot(configuration));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+    }
+
+    [Fact]
+    public void RegisterCloudBot_ShouldRegisterTheBrowserPoolAsSingleton_AndTheCycleAsScoped()
+    {
+        // Arrange
+        var services = SaasServices();
+
+        // Act
+        services.RegisterCloudBot(Configuration(new() { ["CloudBrowser:MaxConcurrentContexts"] = "3" }));
+
+        // Assert
+        Assert.Contains(services, d => d.ServiceType == typeof(IBrowserPoolAppService)
+            && d.ImplementationType == typeof(PlaywrightBrowserPoolAppService) && d.Lifetime == ServiceLifetime.Singleton);
+        Assert.Contains(services, d => d.ServiceType == typeof(CloudBotCycleAppService) && d.Lifetime == ServiceLifetime.Scoped);
+        Assert.Contains(services, d => d.ServiceType == typeof(CloudRunContext) && d.Lifetime == ServiceLifetime.Scoped);
+        Assert.Contains(services, d => d.ServiceType == typeof(ICloudJobRoutingService)
+            && d.ImplementationType == typeof(CloudJobRoutingService) && d.Lifetime == ServiceLifetime.Scoped);
+        using var provider = services.BuildServiceProvider();
+        Assert.Equal(3, provider.GetRequiredService<IOptions<CloudBrowserSettings>>().Value.MaxConcurrentContexts);
+    }
+
+    [Fact]
+    public void RegisterCloudBot_ShouldResolveTheLocalLinkedInServicesWithTheRunsSettings_InsideACloudRunScope()
+    {
+        // Arrange: the CloudWorker's composition (local bot services first)
+        var configuration = Configuration(new()
+        {
+            ["JobSearch:Keywords"] = "local keywords",
+            ["OpenAI:ApiKey"] = "sk-test",
+            ["OpenAI:Endpoint"] = "http://localhost:9/v1"
+        });
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.RegisterServices(configuration);
+        services.RegisterSaas(configuration);
+        services.RegisterCloudBot(configuration);
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+        var search = new SearchPreference { SearchPreferenceId = 7, UserId = 5, Keywords = ".NET", SalaryExpectation = 20000 };
+        var credentials = new LinkedInCredentials("user@example.com", "secret");
+
+        // Act
+        scope.ServiceProvider.GetRequiredService<CloudRunContext>()
+            .Configure(search, "# Resume", credentials, "/tmp/run/resume.pdf", new CloudBrowserSettings { MaxApplicationsPerRun = 4 });
+
+        // Assert
+        var jobSearch = scope.ServiceProvider.GetRequiredService<IOptions<JobSearchSettings>>().Value;
+        Assert.Equal(".NET", jobSearch.Keywords);
+        Assert.Equal(20000, jobSearch.SalaryExpectation);
+        Assert.Equal(4, jobSearch.MaxApplicationsPerRun);
+        Assert.False(jobSearch.InteractivePrompt);
+        Assert.Equal("user@example.com", scope.ServiceProvider.GetRequiredService<IOptions<LinkedInSettings>>().Value.Email);
+        Assert.Equal("/tmp/run/resume.pdf", scope.ServiceProvider.GetRequiredService<IOptions<ResumeSettings>>().Value.PdfPath);
+        Assert.IsType<SaasChatGptAppService>(scope.ServiceProvider.GetRequiredService<IChatGptService>());
+        Assert.Single(services, d => d.ServiceType == typeof(IChatGptService));
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<CloudBotCycleAppService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<ILinkedInApplyAppService>());
+    }
+
+    [Fact]
+    public void RegisterCloudBot_ShouldNotResolveTheLinkedInServices_OutsideACloudRunScope()
+    {
+        // Arrange
+        var configuration = Configuration();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.RegisterServices(configuration);
+        services.RegisterSaas(configuration);
+        services.RegisterCloudBot(configuration);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        // Act
+        var exception = Record.Exception(() => scope.ServiceProvider.GetRequiredService<ILinkedInSearchAppService>());
+
+        // Assert: never the local appsettings' JobSearch by mistake
         Assert.IsType<InvalidOperationException>(exception);
     }
 }

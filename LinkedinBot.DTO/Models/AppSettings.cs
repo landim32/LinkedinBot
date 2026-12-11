@@ -45,6 +45,12 @@ public class BrowserSettings
     public int SlowMo { get; set; } = 500;
     public string UserDataDir { get; set; } = "./user-data";
     public string Channel { get; set; } = "chrome";
+
+    /// <summary>
+    /// Saves a screenshot + HTML of each Easy Apply step under ./debug (local troubleshooting). They contain the filled
+    /// form, i.e. personal data: the SaaS CloudWorker requires false.
+    /// </summary>
+    public bool SaveDiagnostics { get; set; } = true;
 }
 
 public class DataConnectionSettings

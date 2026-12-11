@@ -38,6 +38,18 @@ mobile-specific work — that belongs to `dotnet-mobile-developer`.
 Never duplicate skill content in a response — invoke or cite the skill by
 its folder name and let the skill supply the template.
 
+## LinkedinBot
+
+Adjusted where the composed skills conflict with the LinkedinBot constitution ([.specify/memory/constitution.md](../../.specify/memory/constitution.md)), which prevails:
+
+- **Composition root** is `LinkedinBot.Application`: `Initializer.RegisterServices()` (local bot) and `SaasInitializer` (`RegisterSaas()`, `RegisterSaasAuth()`, `RegisterCloudBot()`), not the `Startup.cs` of `dotnet-architecture`. Hosts only call them and configure their own pipeline in `Extensions/`; they never read `IConfiguration` outside `Program.cs` nor reference `Infra*`.
+- **Never `new` a service** that has a DI registration (LinkedIn AppServices, AI clients): resolve it in a DI scope. Per-user values reach the local bot's services through scoped settings (cloud bot: `CloudRunContext` → scoped `IOptions<JobSearchSettings>` / `<LinkedInSettings>` / `<ResumeSettings>` in the run's own scope).
+- **Application decisions live in Domain** (`JobAnalyzerService` threshold, `CloudJobRoutingService` in Domain.Saas), never in Infra; Infra only orchestrates the browser. External applications are never sent by the bot.
+- **Database**: snake_case, `{entity}_id bigint` identity, `{table}_pkey`, `fk_{parent}_{child}`, `timestamp without time zone`, enums as `integer`, and **never `DeleteBehavior.Cascade`** (the skill lists it as an option; the constitution requires `ClientSetNull`).
+- **No `ex.Message`** in responses or in persisted fields exposed by the API (`bot_runs.reason`, `user_jobs.reason`): fixed `REASON_*` messages; the detail stays in the log. Never log credentials, cookies, resume content, AI responses or form answers, at any level.
+- **Local bot** (`Domain`, `Infra*`, `Console`, `Worker`) keeps working without the SaaS: changes to it must be backward compatible (new settings default to the old behavior) and exercised in a real run of the affected host.
+- **Cloud browser**: `Browser:Headless=true` and `Browser:SaveDiagnostics=false` are required in the CloudWorker (fail fast in `RegisterCloudBot()`); one new Playwright context per run, never a shared context between users.
+
 ## Default Behavior
 
 1. Before writing any code, read the solution `.sln`, one existing entity end-to-end, the `DbContext`, and the DI/Startup class. Match the existing patterns exactly — naming, namespaces, mapping approach (AutoMapper / Mapster / manual), DI style.

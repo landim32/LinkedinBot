@@ -27,6 +27,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Cloud bot (#10): the local bot's LinkedIn services (Infra) and JobAnalyzerService (Domain), resolved through DI. -->
+    <ProjectReference Include="..\LinkedinBot.Infra\LinkedinBot.Infra.csproj" />
+    <ProjectReference Include="..\LinkedinBot.Domain\LinkedinBot.Domain.csproj" />
     <ProjectReference Include="..\LinkedinBot.Domain.Saas\LinkedinBot.Domain.Saas.csproj" />
     <ProjectReference Include="..\LinkedinBot.Infra.Interfaces\LinkedinBot.Infra.Interfaces.csproj" />
     <ProjectReference Include="..\LinkedinBot.DTO\LinkedinBot.DTO.csproj" />
