@@ -4,13 +4,13 @@ using LinkedinBot.DTO.Models;
 namespace LinkedinBot.Domain.Saas.Services.Interfaces;
 
 /// <summary>
-/// Cloud bot: decides what to do with a job after the AI analysis (constitution, Principle IV: application decisions
-/// are not taken in Infra). The compatibility threshold itself is applied by the local bot's JobAnalyzerService with the
-/// search's CompatibilityThreshold.
+/// Cloud bot: decides what to do with an analyzed job (constitution, Principle IV: application decisions are not taken
+/// in Infra). The compatibility threshold itself is applied by the local bot's JobAnalyzerService with the search's
+/// CompatibilityThreshold, and stored as <see cref="UserJob.ShouldApply"/>.
 /// </summary>
 public interface ICloudJobRoutingService
 {
-    /// <param name="shouldApply">The analyzer's verdict (compatible and at or above the search's threshold).</param>
-    /// <param name="compatibility">The AI analysis; its reasoning is kept as the reason of an incompatible job.</param>
-    CloudJobDecision Decide(JobListing job, bool shouldApply, CompatibilityResult compatibility);
+    /// <param name="listing">The job as collected by this run (Easy Apply or external).</param>
+    /// <param name="job">The tracked job, already analyzed (its AI reasoning is the reason of an incompatible job).</param>
+    CloudJobDecision Decide(JobListing listing, UserJob job);
 }

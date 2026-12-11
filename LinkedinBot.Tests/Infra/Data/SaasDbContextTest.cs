@@ -44,6 +44,7 @@ public class SaasDbContextTest
     [Theory]
     [InlineData(typeof(User), "users", "user_id", "users_pkey")]
     [InlineData(typeof(UserJob), "user_jobs", "user_job_id", "user_jobs_pkey")]
+    [InlineData(typeof(JobStatusTransition), "job_status_transitions", "job_status_transition_id", "job_status_transitions_pkey")]
     [InlineData(typeof(SearchPreference), "search_preferences", "search_preference_id", "search_preferences_pkey")]
     [InlineData(typeof(UserResume), "resumes", "resume_id", "resumes_pkey")]
     [InlineData(typeof(LinkedInSession), "linkedin_sessions", "linkedin_session_id", "linkedin_sessions_pkey")]
@@ -82,6 +83,9 @@ public class SaasDbContextTest
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_bot_state");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_bot_run");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_search_preference_bot_run");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_search_preference_user_job");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_job_status_transition");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_job_job_status_transition");
     }
 
     [Fact]
@@ -98,17 +102,24 @@ public class SaasDbContextTest
     }
 
     [Fact]
-    public void Model_ShouldStoreJobStatusAsInteger()
+    public void Model_ShouldStoreJobStatusesAsInteger_DefaultingToFound()
     {
         // Arrange
-        var status = BuildPostgresModel().FindEntityType(typeof(UserJob))!.FindProperty(nameof(UserJob.Status))!;
+        var model = BuildPostgresModel();
+        var status = model.FindEntityType(typeof(UserJob))!.FindProperty(nameof(UserJob.Status))!;
+        var transition = model.FindEntityType(typeof(JobStatusTransition))!;
 
         // Assert
         Assert.Equal("integer", status.GetColumnType());
+        Assert.Equal(JobStatus.Found, status.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, status.ValueGenerated);
+        Assert.Equal("integer", transition.FindProperty(nameof(JobStatusTransition.FromStatus))!.GetColumnType());
+        Assert.Equal("integer", transition.FindProperty(nameof(JobStatusTransition.ToStatus))!.GetColumnType());
     }
 
     [Theory]
     [InlineData(typeof(UserJob), "user_jobs")]
+    [InlineData(typeof(JobStatusTransition), "job_status_transitions")]
     [InlineData(typeof(SearchPreference), "search_preferences")]
     [InlineData(typeof(UserResume), "resumes")]
     [InlineData(typeof(LinkedInSession), "linkedin_sessions")]
@@ -243,7 +254,7 @@ public class SaasDbContextTest
         var stored = aliceContext.UserJobs.AsNoTracking().Single();
 
         // Assert
-        Assert.Equal(DateTimeKind.Utc, stored.AnalyzedAt.Kind);
+        Assert.Equal(DateTimeKind.Utc, stored.AnalyzedAt!.Value.Kind);
         Assert.Equal(analyzedAt, stored.AnalyzedAt);
     }
 
@@ -254,8 +265,10 @@ public class SaasDbContextTest
         Title = "Dev",
         Company = "ACME",
         Location = "Remote",
-        Status = ApplicationStatus.Applied,
-        AnalyzedAt = DateTime.UtcNow
+        Status = JobStatus.Applied,
+        FoundAt = DateTime.UtcNow,
+        AnalyzedAt = DateTime.UtcNow,
+        UpdatedAt = DateTime.UtcNow
     };
 
     [Fact]

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Services.Interfaces;
@@ -13,8 +12,9 @@ namespace LinkedinBot.Infra.Saas.AppServices;
 /// The local Worker's cycle for one user's search, in the cloud (Scoped, resolved in the run's own DI scope after
 /// <see cref="CloudRunContext"/> is configured): login check, search, AI analysis, routing and Easy Apply. Every
 /// collaborator comes from DI: the local LinkedIn services (unchanged, reading the user's settings through the scoped
-/// options), the local <see cref="IJobAnalyzerService"/> with the search's threshold, the cloud routing decision
-/// (Domain.Saas) and the user's job history. No application decision is taken here (Principle IV).
+/// options), the local <see cref="IJobAnalyzerService"/> with the search's threshold, the cloud routing decision and the
+/// job status flow (Domain.Saas). No application decision is taken here (Principle IV): this class only drives the
+/// browser and reports what happened to <see cref="IJobTrackingService"/>.
 /// </summary>
 public class CloudBotCycleAppService
 {
@@ -25,7 +25,7 @@ public class CloudBotCycleAppService
     private readonly ILinkedInApplyAppService _apply;
     private readonly IJobAnalyzerService _analyzer;
     private readonly ICloudJobRoutingService _routing;
-    private readonly IJobHistoryAppService _history;
+    private readonly IJobTrackingService _tracking;
     private readonly CloudRunContext _run;
     private readonly ILogger<CloudBotCycleAppService> _logger;
 
@@ -38,7 +38,7 @@ public class CloudBotCycleAppService
         ILinkedInApplyAppService apply,
         IJobAnalyzerService analyzer,
         ICloudJobRoutingService routing,
-        IJobHistoryAppService history,
+        IJobTrackingService tracking,
         CloudRunContext run,
         ILogger<CloudBotCycleAppService> logger)
     {
@@ -47,15 +47,15 @@ public class CloudBotCycleAppService
         _apply = apply;
         _analyzer = analyzer;
         _routing = routing;
-        _history = history;
+        _tracking = tracking;
         _run = run;
         _logger = logger;
     }
 
     /// <summary>
     /// Runs the cycle. <paramref name="cancellationToken"/> is cancelled by the run timeout, the shutdown or the browser
-    /// context closing: the cycle then stops and the jobs not processed yet are left for the next run (never recorded
-    /// as failed).
+    /// context closing: the cycle then stops and the jobs not processed yet keep their status for the next run (never
+    /// recorded as failed).
     /// </summary>
     public async Task<CloudBotRunResult> RunAsync(IPage page, SearchPreference search, CancellationToken cancellationToken)
     {
@@ -65,28 +65,37 @@ public class CloudBotCycleAppService
         var allJobs = await _search.CollectJobsAsync(page);
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Jobs already analyzed by any earlier run of this user are skipped, like in the local Worker.
-        var newJobs = allJobs.Where(j => !_history.IsJobAnalyzed(j.JobUrl)).ToList();
-        _logger.LogInformation("Search {SearchId}: {Found} job(s) found, {New} new.", search.SearchPreferenceId, allJobs.Count, newJobs.Count);
+        // Every collected job is tracked (Found). Jobs left half-way by an earlier run (Found, Analyzed, AutoApply)
+        // continue where they stopped; the others are finished or wait for the user (ManualPending).
+        var pending = new List<(JobListing Listing, UserJob Job)>();
+        foreach (var listing in allJobs)
+        {
+            var job = await _tracking.TrackFoundAsync(listing, search.SearchPreferenceId);
+            if (JobStatusFlow.NeedsBot(job.Status))
+                pending.Add((listing, job));
+        }
+        _logger.LogInformation("Search {SearchId}: {Found} job(s) found, {Pending} to process.",
+            search.SearchPreferenceId, allJobs.Count, pending.Count);
 
         var maxApplications = _run.JobSearch.MaxApplicationsPerRun;
         var applied = 0;
-        foreach (var job in newJobs)
+        foreach (var (listing, job) in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (applied >= maxApplications)
-                break; // the rest is picked up by the next run
+                break; // the rest keeps its status for the next run
 
             try
             {
-                if (await ProcessJobAsync(page, job, search, cancellationToken))
+                if (await ProcessJobAsync(page, listing, job, search, cancellationToken))
                     applied++;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
             {
-                // One bad job must not fail the whole run (same as the local Worker). The detail stays in the log.
-                _logger.LogError(ex, "Error processing job {Title} at {Company}.", job.Title, job.Company);
-                await SaveAsync(job, ApplicationStatus.Failed, UserJob.REASON_ERROR, null);
+                // One bad job must not fail the whole run (same as the local Worker). The detail stays in the log;
+                // the job is retried by a later run and only fails after UserJob.MAX_PROCESSING_ATTEMPTS.
+                _logger.LogError(ex, "Error processing job {UserJobId}.", job.UserJobId);
+                await RecordErrorAsync(job);
             }
         }
 
@@ -94,40 +103,51 @@ public class CloudBotCycleAppService
         return CloudBotRunResult.Done;
     }
 
-    private async Task<bool> ProcessJobAsync(IPage page, JobListing job, SearchPreference search, CancellationToken cancellationToken)
+    private async Task<bool> ProcessJobAsync(IPage page, JobListing listing, UserJob job, SearchPreference search, CancellationToken cancellationToken)
     {
-        var (shouldApply, compatibility) = await _analyzer.EvaluateJobAsync(job, search.CompatibilityThreshold);
-        cancellationToken.ThrowIfCancellationRequested();
-        var decision = _routing.Decide(job, shouldApply, compatibility);
-
-        switch (decision.Action)
+        if (job.Status == JobStatus.Found)
         {
-            case CloudJobAction.Dismiss:
-                await SaveAsync(job, decision.Status!.Value, decision.Reason, compatibility);
-                await _search.DismissJobAsync(page, job.JobUrl);
-                return false;
-
-            case CloudJobAction.Skip:
-                await SaveAsync(job, decision.Status!.Value, decision.Reason, compatibility);
-                return false;
+            var (shouldApply, compatibility) = await _analyzer.EvaluateJobAsync(listing, search.CompatibilityThreshold);
+            cancellationToken.ThrowIfCancellationRequested();
+            await _tracking.RecordAnalysisAsync(job, shouldApply, compatibility);
         }
 
-        await page.GotoAsync(job.JobUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        if (job.Status == JobStatus.Analyzed)
+        {
+            var decision = _routing.Decide(listing, job);
+            await _tracking.RecordDecisionAsync(job, decision);
+            if (decision.Action == CloudJobAction.Dismiss)
+                await _search.DismissJobAsync(page, listing.JobUrl);
+        }
+
+        if (job.Status != JobStatus.AutoApply)
+            return false;
+
+        await page.GotoAsync(listing.JobUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await Task.Delay(Pause(2000, 4000), cancellationToken);
 
-        // No interactive prompt in the cloud: unrecognized forms are skipped (InteractivePrompt=false).
-        var success = await _apply.ApplyToJobAsync(page, job, null);
-        // A context closed in the middle of the form: leave the job for the next run.
+        // No interactive prompt in the cloud: unrecognized forms are skipped (InteractivePrompt=false) and the job
+        // becomes ManualPending (the user applies).
+        var success = await _apply.ApplyToJobAsync(page, listing, null);
+        // A context closed in the middle of the form: leave the job in AutoApply for the next run.
         cancellationToken.ThrowIfCancellationRequested();
-
-        await SaveAsync(job,
-            success ? ApplicationStatus.Applied : ApplicationStatus.Failed,
-            success ? null : UserJob.REASON_APPLY_FAILED,
-            compatibility,
-            success ? DateTime.UtcNow : null);
+        await _tracking.RecordApplicationAsync(job, success);
 
         await Task.Delay(Pause(3000, 7000), cancellationToken);
         return success;
+    }
+
+    /// <summary>Never throws: a failure here (e.g. the database) must not end the run; the job is retried later.</summary>
+    private async Task RecordErrorAsync(UserJob job)
+    {
+        try
+        {
+            await _tracking.RecordErrorAsync(job);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not record the error of job {UserJobId}.", job.UserJobId);
+        }
     }
 
     private async Task<bool> IsLoggedInAsync(IPage page, CancellationToken cancellationToken)
@@ -157,24 +177,6 @@ public class CloudBotCycleAppService
         _logger.LogWarning("The stored LinkedIn session is no longer logged in and there are no stored credentials.");
         return false;
     }
-
-    private Task SaveAsync(JobListing job, ApplicationStatus status, string? reason, CompatibilityResult? compatibility, DateTime? appliedAt = null) =>
-        _history.SaveJobResultAsync(new JobHistoryEntry
-        {
-            JobUrl = job.JobUrl,
-            Title = job.Title,
-            Company = job.Company,
-            Location = job.Location,
-            Description = job.Description,
-            Status = status.ToString(),
-            Reason = reason,
-            ConfidenceScore = compatibility?.ConfidenceScore,
-            AiMessage = compatibility?.Reasoning,
-            KeyMatchingSkills = compatibility?.KeyMatchingSkills is { Count: > 0 } ? JsonSerializer.Serialize(compatibility.KeyMatchingSkills) : null,
-            MissingRequirements = compatibility?.MissingRequirements is { Count: > 0 } ? JsonSerializer.Serialize(compatibility.MissingRequirements) : null,
-            AnalyzedAt = DateTime.UtcNow,
-            AppliedAt = appliedAt
-        });
 
     internal static bool IsFeed(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)

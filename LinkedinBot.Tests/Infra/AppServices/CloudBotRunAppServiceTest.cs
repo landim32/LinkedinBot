@@ -71,7 +71,7 @@ public class CloudBotRunAppServiceTest : IDisposable
         {
             _configuredRun = sp.GetRequiredService<CloudRunContext>();
             return new CloudBotCycleAppService(Mock.Of<ILinkedInAuthAppService>(), _search.Object, Mock.Of<ILinkedInApplyAppService>(),
-                Mock.Of<IJobAnalyzerService>(), new CloudJobRoutingService(), Mock.Of<IJobHistoryAppService>(),
+                Mock.Of<IJobAnalyzerService>(), new CloudJobRoutingService(), Mock.Of<IJobTrackingService>(),
                 _configuredRun, NullLogger<CloudBotCycleAppService>.Instance);
         });
         _provider = services.BuildServiceProvider();

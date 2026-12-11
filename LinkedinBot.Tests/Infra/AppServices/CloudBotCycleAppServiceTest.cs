@@ -5,6 +5,7 @@ using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.AppServices;
+using LinkedinBot.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Playwright;
 using Moq;
@@ -19,9 +20,8 @@ public class CloudBotCycleAppServiceTest
     private readonly Mock<ILinkedInSearchAppService> _search = new();
     private readonly Mock<ILinkedInApplyAppService> _apply = new();
     private readonly Mock<IJobAnalyzerService> _analyzer = new();
-    private readonly Mock<IJobHistoryAppService> _history = new();
+    private readonly InMemoryUserJobRepository _jobs = new();
     private readonly Mock<IPage> _page = new();
-    private readonly List<JobHistoryEntry> _saved = [];
     private readonly SearchPreference _searchPreference = new() { SearchPreferenceId = 7, UserId = 5, CompatibilityThreshold = 0.75 };
     private LinkedInCredentials? _credentials;
     private int _maxApplications = 10;
@@ -30,8 +30,6 @@ public class CloudBotCycleAppServiceTest
     {
         _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/feed/");
         _page.Setup(p => p.GotoAsync(It.IsAny<string>(), It.IsAny<PageGotoOptions?>())).ReturnsAsync((IResponse?)null);
-        _history.Setup(h => h.SaveJobResultAsync(It.IsAny<JobHistoryEntry>()))
-            .Callback<JobHistoryEntry>(_saved.Add).Returns(Task.CompletedTask);
         _search.Setup(s => s.CollectJobsAsync(_page.Object)).ReturnsAsync([]);
     }
 
@@ -41,7 +39,8 @@ public class CloudBotCycleAppServiceTest
         var run = new CloudRunContext();
         run.Configure(_searchPreference, "# CV", _credentials, null, new CloudBrowserSettings { MaxApplicationsPerRun = _maxApplications });
         return new CloudBotCycleAppService(_auth.Object, _search.Object, _apply.Object, _analyzer.Object,
-            new CloudJobRoutingService(), _history.Object, run, NullLogger<CloudBotCycleAppService>.Instance)
+            new CloudJobRoutingService(), new JobTrackingService(_jobs, NullLogger<JobTrackingService>.Instance),
+            run, NullLogger<CloudBotCycleAppService>.Instance)
         {
             Pause = (_, _) => TimeSpan.Zero
         };
@@ -55,6 +54,8 @@ public class CloudBotCycleAppServiceTest
     private void Analyzed(JobListing job, bool shouldApply, string reasoning = "AI reasoning") =>
         _analyzer.Setup(a => a.EvaluateJobAsync(job, 0.75))
             .ReturnsAsync((shouldApply, new CompatibilityResult { IsCompatible = shouldApply, ConfidenceScore = 0.8, Reasoning = reasoning }));
+
+    private UserJob Stored(JobListing listing) => _jobs.Jobs.Single(j => j.JobUrl == listing.JobUrl);
 
     [Fact]
     public async Task RunAsync_ShouldSkip_WhenTheStoredSessionIsNotLoggedIn_AndThereAreNoCredentials()
@@ -101,7 +102,7 @@ public class CloudBotCycleAppServiceTest
     }
 
     [Fact]
-    public async Task RunAsync_ShouldRouteEachJob_WithTheSearchsThreshold()
+    public async Task RunAsync_ShouldMoveEachJobThroughTheStatusFlow_WithTheSearchsThreshold()
     {
         // Arrange
         var incompatible = Job(1);
@@ -121,11 +122,17 @@ public class CloudBotCycleAppServiceTest
 
         // Assert
         Assert.Null(result.SkipReason);
-        Assert.Collection(_saved,
-            e => { Assert.Equal("Incompatible", e.Status); Assert.Equal("Missing Kotlin.", e.Reason); },
-            e => { Assert.Equal("Skipped", e.Status); Assert.Equal(UserJob.REASON_NOT_EASY_APPLY, e.Reason); },
-            e => { Assert.Equal("Applied", e.Status); Assert.Null(e.Reason); Assert.NotNull(e.AppliedAt); },
-            e => { Assert.Equal("Failed", e.Status); Assert.Equal(UserJob.REASON_APPLY_FAILED, e.Reason); });
+        Assert.Equal([JobStatus.Found, JobStatus.Analyzed, JobStatus.Incompatible], _jobs.StatusesOf(incompatible.JobUrl));
+        Assert.Equal("Missing Kotlin.", Stored(incompatible).Reason);
+        Assert.Equal([JobStatus.Found, JobStatus.Analyzed, JobStatus.ManualPending], _jobs.StatusesOf(external.JobUrl));
+        Assert.Equal(UserJob.REASON_NOT_EASY_APPLY, Stored(external).Reason);
+        Assert.Equal([JobStatus.Found, JobStatus.Analyzed, JobStatus.AutoApply, JobStatus.Applied], _jobs.StatusesOf(easyApply.JobUrl));
+        Assert.NotNull(Stored(easyApply).AppliedAt);
+        // A form the bot cannot complete goes to the user.
+        Assert.Equal([JobStatus.Found, JobStatus.Analyzed, JobStatus.AutoApply, JobStatus.ManualPending], _jobs.StatusesOf(formFails.JobUrl));
+        Assert.Equal(UserJob.REASON_APPLY_FAILED, Stored(formFails).Reason);
+        Assert.All(_jobs.Jobs, j => Assert.Equal(_searchPreference.SearchPreferenceId, j.SearchPreferenceId));
+        Assert.All(_jobs.Transitions.Where(t => t.ToStatus != JobStatus.Found), t => Assert.Equal(0.8, t.Score));
         _search.Verify(s => s.DismissJobAsync(_page.Object, incompatible.JobUrl), Times.Once);
         _apply.Verify(a => a.ApplyToJobAsync(_page.Object, external, It.IsAny<Func<int, bool>?>()), Times.Never);
         // Unrecognized forms are skipped in the cloud: no interactive callback.
@@ -134,25 +141,31 @@ public class CloudBotCycleAppServiceTest
     }
 
     [Fact]
-    public async Task RunAsync_ShouldSkipJobsAlreadyAnalyzed()
+    public async Task RunAsync_ShouldSkipFinishedJobs_AndContinueJobsLeftHalfWay()
     {
-        // Arrange
-        var known = Job(1);
-        var fresh = Job(2, easyApply: false);
-        Found(known, fresh);
-        _history.Setup(h => h.IsJobAnalyzed(known.JobUrl)).Returns(true);
-        Analyzed(fresh, true);
+        // Arrange: an earlier run applied to one job and stopped another one after the analysis
+        var done = Job(1);
+        var waiting = Job(2, easyApply: false);
+        var halfWay = Job(3);
+        Found(done, waiting, halfWay);
+        _jobs.Jobs.Add(new UserJob { UserJobId = 100, UserId = 5, JobUrl = done.JobUrl, Status = JobStatus.Applied });
+        _jobs.Jobs.Add(new UserJob { UserJobId = 101, UserId = 5, JobUrl = waiting.JobUrl, Status = JobStatus.ManualPending });
+        _jobs.Jobs.Add(new UserJob { UserJobId = 102, UserId = 5, JobUrl = halfWay.JobUrl, Status = JobStatus.Analyzed, ShouldApply = true });
+        _apply.Setup(a => a.ApplyToJobAsync(_page.Object, halfWay, null)).ReturnsAsync(true);
 
         // Act
         await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
 
-        // Assert
-        _analyzer.Verify(a => a.EvaluateJobAsync(known, It.IsAny<double>()), Times.Never);
-        Assert.Single(_saved);
+        // Assert: no new AI call; the stored verdict routes it
+        _analyzer.Verify(a => a.EvaluateJobAsync(It.IsAny<JobListing>(), It.IsAny<double>()), Times.Never);
+        _apply.Verify(a => a.ApplyToJobAsync(_page.Object, done, It.IsAny<Func<int, bool>?>()), Times.Never);
+        Assert.Equal(JobStatus.Applied, Stored(halfWay).Status);
+        Assert.Equal(JobStatus.ManualPending, Stored(waiting).Status);
+        Assert.Equal([JobStatus.AutoApply, JobStatus.Applied], _jobs.StatusesOf(halfWay.JobUrl));
     }
 
     [Fact]
-    public async Task RunAsync_ShouldStopAtMaxApplicationsPerRun()
+    public async Task RunAsync_ShouldStopAtMaxApplicationsPerRun_LeavingTheRestFound()
     {
         // Arrange
         _maxApplications = 1;
@@ -168,11 +181,12 @@ public class CloudBotCycleAppServiceTest
 
         // Assert: the second is left for the next run
         _analyzer.Verify(a => a.EvaluateJobAsync(second, It.IsAny<double>()), Times.Never);
-        Assert.Single(_saved);
+        Assert.Equal(JobStatus.Applied, Stored(first).Status);
+        Assert.Equal(JobStatus.Found, Stored(second).Status);
     }
 
     [Fact]
-    public async Task RunAsync_ShouldRecordAFixedReason_AndGoOn_WhenOneJobFails()
+    public async Task RunAsync_ShouldKeepTheJobForTheNextRun_AndGoOn_WhenOneJobFails()
     {
         // Arrange
         var broken = Job(1);
@@ -184,11 +198,54 @@ public class CloudBotCycleAppServiceTest
         // Act
         await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
 
+        // Assert: a single failure is not final (it may be transient)
+        Assert.Equal(JobStatus.Found, Stored(broken).Status);
+        Assert.Equal(1, Stored(broken).ProcessingAttempts);
+        Assert.Equal(JobStatus.ManualPending, Stored(next).Status);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldFailTheJobWithAFixedReason_OnTheLastAttempt()
+    {
+        // Arrange
+        var broken = Job(1);
+        Found(broken);
+        _jobs.Jobs.Add(new UserJob
+        {
+            UserJobId = 100, UserId = 5, JobUrl = broken.JobUrl, Status = JobStatus.Found,
+            ProcessingAttempts = UserJob.MAX_PROCESSING_ATTEMPTS - 1
+        });
+        _analyzer.Setup(a => a.EvaluateJobAsync(broken, 0.75)).ThrowsAsync(new PlaywrightException(SECRET_DETAIL));
+
+        // Act
+        await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
         // Assert: never ex.Message in the stored reason (shown by the API)
-        Assert.Equal(2, _saved.Count);
-        Assert.Equal("Failed", _saved[0].Status);
-        Assert.Equal(UserJob.REASON_ERROR, _saved[0].Reason);
-        Assert.DoesNotContain(_saved, e => (e.Reason ?? "").Contains("11999998888"));
+        Assert.Equal(JobStatus.Failed, Stored(broken).Status);
+        Assert.Equal(UserJob.REASON_ERROR, Stored(broken).Reason);
+        Assert.DoesNotContain(_jobs.Transitions, t => (t.Reason ?? "").Contains("11999998888"));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldGoOn_WhenRecordingTheErrorAlsoFails()
+    {
+        // Arrange: the database fails after the jobs were tracked
+        var broken = Job(1);
+        var next = Job(2);
+        Found(broken, next);
+        _analyzer.Setup(a => a.EvaluateJobAsync(broken, 0.75))
+            .Callback(() => _jobs.FailWith = new InvalidOperationException("db down"))
+            .ThrowsAsync(new PlaywrightException(SECRET_DETAIL));
+        _analyzer.Setup(a => a.EvaluateJobAsync(next, 0.75))
+            .Callback(() => _jobs.FailWith = null)
+            .ReturnsAsync((false, new CompatibilityResult { ConfidenceScore = 0.1, Reasoning = "No." }));
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None));
+
+        // Assert
+        Assert.Null(exception);
+        Assert.Equal(JobStatus.Incompatible, Stored(next).Status);
     }
 
     [Fact]
@@ -208,12 +265,13 @@ public class CloudBotCycleAppServiceTest
 
         // Assert
         Assert.IsType<PlaywrightException>(exception);
-        Assert.Empty(_saved);
+        Assert.All(_jobs.Jobs, j => Assert.Equal(JobStatus.Found, j.Status));
+        Assert.All(_jobs.Jobs, j => Assert.Equal(0, j.ProcessingAttempts));
         _analyzer.Verify(a => a.EvaluateJobAsync(second, It.IsAny<double>()), Times.Never);
     }
 
     [Fact]
-    public async Task RunAsync_ShouldNotRecordTheJob_WhenTheContextClosesDuringTheForm()
+    public async Task RunAsync_ShouldLeaveTheJobInAutoApply_WhenTheContextClosesDuringTheForm()
     {
         // Arrange
         using var closed = new CancellationTokenSource();
@@ -227,7 +285,7 @@ public class CloudBotCycleAppServiceTest
 
         // Assert: picked up again by the next run
         Assert.IsAssignableFrom<OperationCanceledException>(exception);
-        Assert.Empty(_saved);
+        Assert.Equal(JobStatus.AutoApply, Stored(job).Status);
     }
 
     [Theory]

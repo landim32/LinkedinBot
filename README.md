@@ -693,7 +693,7 @@ Everything is stored only **encrypted** (ASP.NET Core Data Protection, bound to 
 
 ### Cloud bot (CloudWorker)
 
-`LinkedinBot.CloudWorker` runs the bot in the cloud, per user, with [Hangfire](https://www.hangfire.io/) (Postgres storage in its own `hangfire` schema of the SaaS database). Once a minute a dispatcher queues one run for each search that is due (`searchIntervalMinutes` after the previous one) of every user that is not paused and has a resume and a LinkedIn session — **one active run per user** at a time. Failed runs are retried (`BotQueue:MaxAttempts`, `RetryDelaysSeconds`) and, after the last attempt, kept as **dead-letter**. Each run opens a **new, isolated browser context** (own cookies and storage) with the user's LinkedIn session, searches with the user's search settings, analyzes each new job with the AI against the user's resume and the search's `compatibilityThreshold`, applies to compatible **Easy Apply** jobs (external jobs are recorded as skipped: the cloud never sends them) and saves the refreshed LinkedIn cookies again, encrypted.
+`LinkedinBot.CloudWorker` runs the bot in the cloud, per user, with [Hangfire](https://www.hangfire.io/) (Postgres storage in its own `hangfire` schema of the SaaS database). Once a minute a dispatcher queues one run for each search that is due (`searchIntervalMinutes` after the previous one) of every user that is not paused and has a resume and a LinkedIn session — **one active run per user** at a time. Failed runs are retried (`BotQueue:MaxAttempts`, `RetryDelaysSeconds`) and, after the last attempt, kept as **dead-letter**. Each run opens a **new, isolated browser context** (own cookies and storage) with the user's LinkedIn session, searches with the user's search settings, analyzes each new job with the AI against the user's resume and the search's `compatibilityThreshold`, applies to compatible **Easy Apply** jobs (external jobs, and forms the bot cannot complete, become `ManualPending`: the cloud never sends them) and saves the refreshed LinkedIn cookies again, encrypted.
 
 | Endpoint | Description |
 |---|---|
@@ -702,6 +702,29 @@ Everything is stored only **encrypted** (ASP.NET Core Data Protection, bound to 
 | `POST /api/bot/resume` | Resume: due searches are queued again within a minute |
 
 All require `Authorization: Bearer {token}`.
+
+### Jobs (status flow)
+
+Every job a search finds is tracked per user through the flow `Found → Analyzed → Incompatible | AutoApply | ManualPending → Applied | Failed`:
+
+| Status | Meaning |
+|---|---|
+| `Found` | Collected by a search, not analyzed yet |
+| `Analyzed` | Scored by the AI against the resume |
+| `Incompatible` | Not compatible or below the search's `compatibilityThreshold` (final) |
+| `AutoApply` | Compatible Easy Apply job: the bot applies |
+| `ManualPending` | Compatible, but the user applies (external site, or a form the bot could not complete) |
+| `Applied` | Applied (final) |
+| `Failed` | An error on every one of 3 runs (final; a single error only retries the job in the next run) |
+
+Every change is stored with its reason, the AI score and the date. A job the bot left half-way (e.g. the run timed out) continues in the next run where it stopped.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/jobs` | The user's jobs, most recently updated first. Query: `status` (one or more, comma separated, e.g. `ManualPending,AutoApply`), `searchPreferenceId`, `page` (1–10000), `pageSize` (1–100, default 20) → `{ items, total, page, pageSize }` |
+| `GET /api/jobs/{id}` | A job with its description and every status change (`fromStatus`, `toStatus`, `reason`, `score`, `createdAt`) |
+
+All require `Authorization: Bearer {token}`. Invalid query `400`; another user's job `404`. `reason` is a fixed message or the AI's reasoning, never error details.
 
 ```bash
 cp LinkedinBot.CloudWorker/appsettings.example.json LinkedinBot.CloudWorker/appsettings.json
