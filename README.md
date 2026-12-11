@@ -691,6 +691,51 @@ All require `Authorization: Bearer {token}`; without a session they answer `404`
 
 Everything is stored only **encrypted** (ASP.NET Core Data Protection, bound to the user and the field: a value copied to another account cannot be decrypted); the password and the cookies are never returned by the API nor written to logs. Keys rotate every `DataProtection:KeyLifetimeDays` (default 90); data encrypted with an older key is encrypted again with the current one when read. If the certificate or the keys are lost, the stored sessions cannot be decrypted and users must reconnect.
 
+### Cloud bot (CloudWorker)
+
+`LinkedinBot.CloudWorker` runs the bot in the cloud, per user, with [Hangfire](https://www.hangfire.io/) (Postgres storage in its own `hangfire` schema of the SaaS database). Once a minute a dispatcher queues one run for each search that is due (`searchIntervalMinutes` after the previous one) of every user that is not paused and has a resume and a LinkedIn session — **one active run per user** at a time. Failed runs are retried (`BotQueue:MaxAttempts`, `RetryDelaysSeconds`) and, after the last attempt, kept as **dead-letter**. Each run opens a **new, isolated browser context** (own cookies and storage) with the user's LinkedIn session, searches with the user's search settings, analyzes each new job with the AI against the user's resume and the search's `compatibilityThreshold`, applies to compatible **Easy Apply** jobs (external jobs, and forms the bot cannot complete, become `ManualPending`: the cloud never sends them) and saves the refreshed LinkedIn cookies again, encrypted.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/bot` | Pause switch, next run of each search and the latest 20 runs (`status`: `Queued`, `Running`, `Retrying`, `Succeeded`, `Skipped`, `DeadLetter`; `reason` is a fixed message, never error details) |
+| `POST /api/bot/pause` | Pause: no new runs; queued runs and retries are skipped; a run in progress finishes |
+| `POST /api/bot/resume` | Resume: due searches are queued again within a minute |
+
+All require `Authorization: Bearer {token}`.
+
+### Jobs (status flow)
+
+Every job a search finds is tracked per user through the flow `Found → Analyzed → Incompatible | AutoApply | ManualPending → Applied | Failed`:
+
+| Status | Meaning |
+|---|---|
+| `Found` | Collected by a search, not analyzed yet |
+| `Analyzed` | Scored by the AI against the resume |
+| `Incompatible` | Not compatible or below the search's `compatibilityThreshold` (final) |
+| `AutoApply` | Compatible Easy Apply job: the bot applies |
+| `ManualPending` | Compatible, but the user applies (external site, or a form the bot could not complete) |
+| `Applied` | Applied (final) |
+| `Failed` | An error on every one of 3 runs (final; a single error only retries the job in the next run) |
+
+Every change is stored with its reason, the AI score and the date. A job the bot left half-way (e.g. the run timed out) continues in the next run where it stopped.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/jobs` | The user's jobs, most recently updated first. Query: `status` (one or more, comma separated, e.g. `ManualPending,AutoApply`), `searchPreferenceId`, `page` (1–10000), `pageSize` (1–100, default 20) → `{ items, total, page, pageSize }` |
+| `GET /api/jobs/{id}` | A job with its description and every status change (`fromStatus`, `toStatus`, `reason`, `score`, `createdAt`) |
+
+All require `Authorization: Bearer {token}`. Invalid query `400`; another user's job `404`. `reason` is a fixed message or the AI's reasoning, never error details.
+
+```bash
+cp LinkedinBot.CloudWorker/appsettings.example.json LinkedinBot.CloudWorker/appsettings.json
+dotnet run --project LinkedinBot.CloudWorker    # local (the API applies the SaaS migrations)
+docker compose --profile api up --build         # Docker: API + CloudWorker (--scale cloudworker=3 to scale)
+```
+
+`BotQueue` settings: `WorkerCount` (parallel runs per instance, default `2`), `MaxAttempts` (`3`), `RetryDelaysSeconds` (`[60, 300]`, the last one repeats), `RunTimeoutMinutes` (`30`), `MaxDispatchPerMinute` (`100`), `HangfireSchema` (`hangfire`). The CloudWorker needs the same `SaasDatabase` and `DataProtection` certificate as the API (it reads the users' LinkedIn sessions). A run that stays active longer than every attempt plus the retry delays and one hour is moved to dead-letter by the dispatcher, so a crashed worker never blocks a user.
+
+`CloudBrowser` settings: `MaxConcurrentContexts` (browser contexts open at the same time per instance, default `2`), `TimezoneId` (`America/Sao_Paulo`), `ActionTimeoutSeconds` (`30`), `MaxContextMinutes` (`40`, must be greater than `BotQueue:RunTimeoutMinutes`: stuck contexts are closed by a watchdog), `MaxApplicationsPerRun` (`10`), `MaxFormSteps` (`20`), `ChromiumSandbox` (`true`; needs a non-root user — docker compose sets `false` because the image runs as root). The CloudWorker refuses to start unless `Browser:Headless` is `true` and `Browser:SaveDiagnostics` is `false` (the local bot's Easy Apply diagnostics would keep users' filled forms on disk). Each instance runs one Chromium; give the container enough shared memory (`shm_size: 1gb` in docker compose).
+
 ### Tests
 
 ```bash

@@ -76,8 +76,17 @@ public class SaasSearchPreferenceRepository : ISearchPreferenceRepository
 
     public async Task DeleteAsync(SearchPreference preference)
     {
+        // The search's bot runs and jobs stay as history (no Cascade): unlink them first, in the same transaction.
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await _context.BotRuns
+            .Where(r => r.SearchPreferenceId == preference.SearchPreferenceId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.SearchPreferenceId, (long?)null));
+        await _context.UserJobs
+            .Where(j => j.SearchPreferenceId == preference.SearchPreferenceId)
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.SearchPreferenceId, (long?)null));
         _context.SearchPreferences.Remove(preference);
         await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     internal static bool IsSerializationFailure(Exception ex) =>

@@ -1,0 +1,186 @@
+using LinkedinBot.Domain.Saas.Models;
+using LinkedinBot.Domain.Saas.Services.Interfaces;
+using LinkedinBot.Domain.Services.Interfaces;
+using LinkedinBot.DTO.Models;
+using LinkedinBot.Infra.Interfaces.AppServices;
+using Microsoft.Extensions.Logging;
+using Microsoft.Playwright;
+
+namespace LinkedinBot.Infra.Saas.AppServices;
+
+/// <summary>
+/// The local Worker's cycle for one user's search, in the cloud (Scoped, resolved in the run's own DI scope after
+/// <see cref="CloudRunContext"/> is configured): login check, search, AI analysis, routing and Easy Apply. Every
+/// collaborator comes from DI: the local LinkedIn services (unchanged, reading the user's settings through the scoped
+/// options), the local <see cref="IJobAnalyzerService"/> with the search's threshold, the cloud routing decision and the
+/// job status flow (Domain.Saas). No application decision is taken here (Principle IV): this class only drives the
+/// browser and reports what happened to <see cref="IJobTrackingService"/>.
+/// </summary>
+public class CloudBotCycleAppService
+{
+    internal const string FEED_URL = "https://www.linkedin.com/feed/";
+
+    private readonly ILinkedInAuthAppService _auth;
+    private readonly ILinkedInSearchAppService _search;
+    private readonly ILinkedInApplyAppService _apply;
+    private readonly IJobAnalyzerService _analyzer;
+    private readonly ICloudJobRoutingService _routing;
+    private readonly IJobTrackingService _tracking;
+    private readonly CloudRunContext _run;
+    private readonly ILogger<CloudBotCycleAppService> _logger;
+
+    /// <summary>Pause between jobs (anti-automation pacing); tests set it to zero.</summary>
+    internal Func<int, int, TimeSpan> Pause { get; set; } = (min, max) => TimeSpan.FromMilliseconds(Random.Shared.Next(min, max));
+
+    public CloudBotCycleAppService(
+        ILinkedInAuthAppService auth,
+        ILinkedInSearchAppService search,
+        ILinkedInApplyAppService apply,
+        IJobAnalyzerService analyzer,
+        ICloudJobRoutingService routing,
+        IJobTrackingService tracking,
+        CloudRunContext run,
+        ILogger<CloudBotCycleAppService> logger)
+    {
+        _auth = auth;
+        _search = search;
+        _apply = apply;
+        _analyzer = analyzer;
+        _routing = routing;
+        _tracking = tracking;
+        _run = run;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Runs the cycle. <paramref name="cancellationToken"/> is cancelled by the run timeout, the shutdown or the browser
+    /// context closing: the cycle then stops and the jobs not processed yet keep their status for the next run (never
+    /// recorded as failed).
+    /// </summary>
+    public async Task<CloudBotRunResult> RunAsync(IPage page, SearchPreference search, CancellationToken cancellationToken)
+    {
+        if (!await IsLoggedInAsync(page, cancellationToken))
+            return CloudBotRunResult.Skip(BotRun.REASON_LINKEDIN_LOGIN_FAILED);
+
+        var allJobs = await _search.CollectJobsAsync(page);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Every collected job is tracked (Found). Jobs left half-way by an earlier run (Found, Analyzed, AutoApply)
+        // continue where they stopped; the others are finished or wait for the user (ManualPending).
+        var pending = new List<(JobListing Listing, UserJob Job)>();
+        foreach (var listing in allJobs)
+        {
+            var job = await _tracking.TrackFoundAsync(listing, search.SearchPreferenceId);
+            if (JobStatusFlow.NeedsBot(job.Status))
+                pending.Add((listing, job));
+        }
+        _logger.LogInformation("Search {SearchId}: {Found} job(s) found, {Pending} to process.",
+            search.SearchPreferenceId, allJobs.Count, pending.Count);
+
+        var maxApplications = _run.JobSearch.MaxApplicationsPerRun;
+        var applied = 0;
+        foreach (var (listing, job) in pending)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (applied >= maxApplications)
+                break; // the rest keeps its status for the next run
+
+            try
+            {
+                if (await ProcessJobAsync(page, listing, job, search, cancellationToken))
+                    applied++;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+            {
+                // One bad job must not fail the whole run (same as the local Worker). The detail stays in the log;
+                // the job is retried by a later run and only fails after UserJob.MAX_PROCESSING_ATTEMPTS.
+                _logger.LogError(ex, "Error processing job {UserJobId}.", job.UserJobId);
+                await RecordErrorAsync(job);
+            }
+        }
+
+        _logger.LogInformation("Search {SearchId}: applied to {Applied} job(s).", search.SearchPreferenceId, applied);
+        return CloudBotRunResult.Done;
+    }
+
+    private async Task<bool> ProcessJobAsync(IPage page, JobListing listing, UserJob job, SearchPreference search, CancellationToken cancellationToken)
+    {
+        if (job.Status == JobStatus.Found)
+        {
+            var (shouldApply, compatibility) = await _analyzer.EvaluateJobAsync(listing, search.CompatibilityThreshold);
+            cancellationToken.ThrowIfCancellationRequested();
+            await _tracking.RecordAnalysisAsync(job, shouldApply, compatibility);
+        }
+
+        if (job.Status == JobStatus.Analyzed)
+        {
+            var decision = _routing.Decide(listing, job);
+            await _tracking.RecordDecisionAsync(job, decision);
+            if (decision.Action == CloudJobAction.Dismiss)
+                await _search.DismissJobAsync(page, listing.JobUrl);
+        }
+
+        if (job.Status != JobStatus.AutoApply)
+            return false;
+
+        await page.GotoAsync(listing.JobUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await Task.Delay(Pause(2000, 4000), cancellationToken);
+
+        // No interactive prompt in the cloud: unrecognized forms are skipped (InteractivePrompt=false) and the job
+        // becomes ManualPending (the user applies).
+        var success = await _apply.ApplyToJobAsync(page, listing, null);
+        // A context closed in the middle of the form: leave the job in AutoApply for the next run.
+        cancellationToken.ThrowIfCancellationRequested();
+        await _tracking.RecordApplicationAsync(job, success);
+
+        await Task.Delay(Pause(3000, 7000), cancellationToken);
+        return success;
+    }
+
+    /// <summary>Never throws: a failure here (e.g. the database) must not end the run; the job is retried later.</summary>
+    private async Task RecordErrorAsync(UserJob job)
+    {
+        try
+        {
+            await _tracking.RecordErrorAsync(job);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not record the error of job {UserJobId}.", job.UserJobId);
+        }
+    }
+
+    private async Task<bool> IsLoggedInAsync(IPage page, CancellationToken cancellationToken)
+    {
+        if (_run.HasCredentials)
+        {
+            try
+            {
+                // The local bot's login flow, with the user's credentials (never logged).
+                await _auth.EnsureLoggedInAsync(page);
+                return true;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                && ex is InvalidOperationException or TimeoutException or PlaywrightException)
+            {
+                // Usually a security verification nobody can complete in the cloud: retrying would not help.
+                _logger.LogWarning("LinkedIn login failed for the run's user ({ExceptionType}).", ex.GetType().Name);
+                return false;
+            }
+        }
+
+        // Storage state only: no password to log in with, so just check that the session reaches the feed.
+        await page.GotoAsync(FEED_URL, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        if (IsFeed(page.Url))
+            return true;
+
+        _logger.LogWarning("The stored LinkedIn session is no longer logged in and there are no stored credentials.");
+        return false;
+    }
+
+    internal static bool IsFeed(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Host.Equals("linkedin.com", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.EndsWith(".linkedin.com", StringComparison.OrdinalIgnoreCase))
+        && uri.AbsolutePath.StartsWith("/feed", StringComparison.OrdinalIgnoreCase);
+}

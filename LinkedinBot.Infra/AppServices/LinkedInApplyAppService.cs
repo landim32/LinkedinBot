@@ -14,6 +14,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     private readonly ILogger<LinkedInApplyAppService> _logger;
     private readonly int _maxFormSteps;
     private readonly string _resumePdfPath;
+    private readonly bool _saveDiagnostics;
     private bool _resumeUploaded;
     private string? _diagDir;
     private int _diagSeq;
@@ -22,8 +23,10 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         IChatGptService chatGptService,
         IOptions<JobSearchSettings> settings,
         IOptions<ResumeSettings> resumeSettings,
+        IOptions<BrowserSettings> browserSettings,
         ILogger<LinkedInApplyAppService> logger)
     {
+        _saveDiagnostics = browserSettings.Value.SaveDiagnostics;
         _chatGptService = chatGptService;
         _maxFormSteps = settings.Value.MaxFormSteps;
         _resumePdfPath = string.IsNullOrWhiteSpace(resumeSettings.Value.PdfPath)
@@ -234,11 +237,18 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     }
 
     // ---------- Diagnostics: saves screenshot + HTML + page info per Easy Apply step under ./debug ----------
+    // Off with Browser:SaveDiagnostics=false (required by the SaaS CloudWorker: the files hold the filled form).
 
     private void StartDiagnostics(JobListing job)
     {
+        _diagDir = null;
+        if (!_saveDiagnostics)
+            return;
+
         var slug = new string((job.Title ?? "job").Where(char.IsLetterOrDigit).Take(40).ToArray());
-        _diagDir = Path.GetFullPath(Path.Combine("debug", $"apply-{DateTime.Now:yyyyMMdd-HHmmss}-{slug}"));
+        // Unique suffix: two applications started in the same second never share a folder.
+        _diagDir = Path.GetFullPath(Path.Combine("debug",
+            $"apply-{DateTime.Now:yyyyMMdd-HHmmss}-{slug}-{Guid.NewGuid().ToString("N")[..8]}"));
         _diagSeq = 0;
         Directory.CreateDirectory(_diagDir);
         _logger.LogInformation("[diag] Saving Easy Apply diagnostics to {Dir}", _diagDir);
@@ -365,13 +375,14 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     var digitsOnly = new string(answer.Where(char.IsDigit).ToArray());
                     if (string.IsNullOrEmpty(digitsOnly))
                         digitsOnly = "0";
-                    _logger.LogInformation("Sanitized numeric answer: '{Original}' → '{Sanitized}'", answer, digitsOnly);
+                    _logger.LogDebug("Numeric answer sanitized to digits only.");
                     answer = digitsOnly;
                 }
 
                 await input.FillAsync(answer);
 
-                _logger.LogInformation("Filled input '{Question}' with '{Answer}' (type={Type})", questionText, answer, inputType);
+                // Never log the answer: it comes from the resume (phone, salary...).
+                _logger.LogInformation("Filled input '{Question}' (type={Type})", questionText, inputType);
             }
             catch (Exception ex)
             {
@@ -437,10 +448,10 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                 // Check if already has a valid selection (not the placeholder)
                 var currentValue = await select.InputValueAsync();
-                _logger.LogInformation("Select {Index} current value attribute: '{Value}'", i, currentValue?.Trim());
+                // Pre-filled values and options can be personal data (e.g. the e-mail select): never logged.
                 if (!string.IsNullOrWhiteSpace(currentValue) && !IsPlaceholderOption(currentValue))
                 {
-                    _logger.LogInformation("Select already has valid value: '{Value}', skipping", currentValue.Trim());
+                    _logger.LogInformation("Select {Index} already has a value, skipping", i);
                     continue;
                 }
 
@@ -457,8 +468,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     optionPairs.Add((val, txt));
                 }
 
-                _logger.LogInformation("Select options found: [{Options}]",
-                    string.Join(", ", optionPairs.Select(p => $"{p.Text} (value={p.Value})")));
+                _logger.LogDebug("Select {Index}: {Count} option(s) found", i, optionPairs.Count);
 
                 var validPairs = optionPairs
                     .Where(p => !string.IsNullOrWhiteSpace(p.Text) && !IsPlaceholderOption(p.Text))
@@ -481,8 +491,8 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 var bestMatchText = FindBestMatch(answer, validTexts);
                 var bestMatchValue = validPairs.First(p => p.Text == bestMatchText).Value;
 
-                _logger.LogInformation("Q: {Question} → A: {Answer} (matched: '{Match}', value: '{Value}')",
-                    questionText, answer, bestMatchText, bestMatchValue);
+                // Never log the answer or the chosen option: they come from the resume.
+                _logger.LogInformation("Filled select '{Question}'", questionText);
 
                 await select.SelectOptionAsync(new SelectOptionValue { Value = bestMatchValue });
                 await Task.Delay(500);
@@ -552,7 +562,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 if (await targetLabel.CountAsync() > 0)
                 {
                     await targetLabel.First.ClickAsync();
-                    _logger.LogInformation("Selected radio '{Answer}' for '{Question}'", bestMatch, questionText);
+                    _logger.LogInformation("Selected radio for '{Question}'", questionText);
                 }
             }
             catch (Exception ex)
@@ -652,7 +662,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
 
             _resumeUploaded = true;
-            _logger.LogInformation("Uploaded resume: {Path}", _resumePdfPath);
+            _logger.LogInformation("Uploaded resume.");
             await Task.Delay(3000); // let LinkedIn process the upload
         }
         catch (Exception ex)

@@ -1,0 +1,266 @@
+using System.Text;
+using LinkedinBot.Domain.Saas.Models;
+using LinkedinBot.Domain.Saas.Repositories.Interfaces;
+using LinkedinBot.Domain.Saas.Services;
+using LinkedinBot.Domain.Saas.Services.Interfaces;
+using LinkedinBot.Domain.Services.Interfaces;
+using LinkedinBot.DTO.Exceptions;
+using LinkedinBot.DTO.LinkedInSessions;
+using LinkedinBot.DTO.Models;
+using LinkedinBot.DTO.Resumes;
+using LinkedinBot.Infra.Interfaces.AppServices;
+using LinkedinBot.Infra.Saas.AppServices;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Playwright;
+using Moq;
+
+namespace LinkedinBot.Tests.Infra.AppServices;
+
+public class CloudBotRunAppServiceTest : IDisposable
+{
+    private const long USER_ID = 5;
+    private const long SEARCH_ID = 7;
+    private const string STORAGE_STATE = "{\"cookies\":[{\"name\":\"li_at\"}]}";
+
+    private readonly Mock<ISearchPreferenceRepository> _searches = new();
+    private readonly Mock<IResumeService> _resumes = new();
+    private readonly Mock<ILinkedInSessionService> _sessions = new();
+    private readonly Mock<ICurrentUserAccessor> _currentUser = new();
+    private readonly Mock<IBrowserPoolAppService> _browsers = new();
+    private readonly Mock<IBrowserSession> _browser = new();
+    private readonly Mock<ICurrentUserContext> _runUser = new();
+    private readonly Mock<ILinkedInSearchAppService> _search = new();
+    private readonly Mock<IPage> _page = new();
+    private readonly CancellationTokenSource _contextClosed = new();
+    private readonly ServiceProvider _provider;
+    private readonly CloudBotRunAppService _sut;
+    private readonly string _tempRoot = Path.Combine(Path.GetTempPath(), "linkedinbot-tests-" + Guid.NewGuid().ToString("N"));
+    private CloudRunContext? _configuredRun;
+    private string? _pdfSeenDuringTheRun;
+
+    public CloudBotRunAppServiceTest()
+    {
+        _currentUser.SetupGet(c => c.UserId).Returns(USER_ID);
+        _searches.Setup(r => r.GetByIdAsync(SEARCH_ID))
+            .ReturnsAsync(new SearchPreference { SearchPreferenceId = SEARCH_ID, UserId = USER_ID, Enabled = true, Keywords = ".NET" });
+        _resumes.Setup(r => r.GetAsync()).ReturnsAsync(new ResumeInfo { Markdown = "# CV" });
+        _resumes.Setup(r => r.OpenFileAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new ResumeFile(new MemoryStream(Encoding.ASCII.GetBytes("%PDF-1.4 test")), "John Doe CV.pdf"));
+        _sessions.Setup(s => s.GetStorageStateAsync()).ReturnsAsync(STORAGE_STATE);
+
+        _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/feed/");
+        _page.Setup(p => p.GotoAsync(It.IsAny<string>(), It.IsAny<PageGotoOptions?>())).ReturnsAsync((IResponse?)null);
+        _browser.SetupGet(b => b.Page).Returns(_page.Object);
+        _browser.SetupGet(b => b.UserId).Returns(USER_ID);
+        _browser.SetupGet(b => b.Closed).Returns(_contextClosed.Token);
+        _browser.Setup(b => b.ExportStorageStateAsync()).ReturnsAsync(STORAGE_STATE);
+        _browsers.Setup(b => b.AcquireAsync(USER_ID, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_browser.Object);
+
+        _search.Setup(s => s.CollectJobsAsync(_page.Object))
+            .Callback(() => _pdfSeenDuringTheRun = _configuredRun?.Resume.PdfPath)
+            .ReturnsAsync([]);
+
+        // The run scope: what RegisterCloudBot gives CloudBotCycleAppService, with the LinkedIn services mocked.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddScoped(_ => _runUser.Object);
+        services.AddScoped<CloudRunContext>();
+        services.AddScoped<CloudBotCycleAppService>(sp =>
+        {
+            _configuredRun = sp.GetRequiredService<CloudRunContext>();
+            return new CloudBotCycleAppService(Mock.Of<ILinkedInAuthAppService>(), _search.Object, Mock.Of<ILinkedInApplyAppService>(),
+                Mock.Of<IJobAnalyzerService>(), new CloudJobRoutingService(), Mock.Of<IJobTrackingService>(),
+                _configuredRun, NullLogger<CloudBotCycleAppService>.Instance);
+        });
+        _provider = services.BuildServiceProvider();
+
+        _sut = new CloudBotRunAppService(_searches.Object, _resumes.Object, _sessions.Object, _currentUser.Object, _browsers.Object,
+            _provider.GetRequiredService<IServiceScopeFactory>(), Options.Create(new CloudBrowserSettings()),
+            NullLogger<CloudBotRunAppService>.Instance)
+        {
+            TempRoot = _tempRoot
+        };
+    }
+
+    public void Dispose()
+    {
+        _provider.Dispose();
+        _contextClosed.Dispose();
+        if (Directory.Exists(_tempRoot))
+            Directory.Delete(_tempRoot, recursive: true);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldRunTheCycleInAnIsolatedContextWithTheUsersSession()
+    {
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Null(result.SkipReason);
+        _browsers.Verify(b => b.AcquireAsync(USER_ID, STORAGE_STATE, It.IsAny<CancellationToken>()), Times.Once);
+        // The run scope has the same user as the job, before any data access.
+        _runUser.Verify(u => u.SetUser(USER_ID), Times.Once);
+        Assert.NotNull(_configuredRun);
+        Assert.Equal(".NET", _configuredRun!.JobSearch.Keywords);
+        _browser.Verify(b => b.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldKeepTheRefreshedSession_AfterACompletedCycle()
+    {
+        // Act
+        await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        _sessions.Verify(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotFail_WhenTheRefreshedSessionIsRejected()
+    {
+        // Arrange
+        _sessions.Setup(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new BadRequestException("The session has no li_at cookie."));
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Null(result.SkipReason);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldWriteTheResumePdfForTheUpload_AndDeleteItAtTheEnd()
+    {
+        // Act
+        await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(_pdfSeenDuringTheRun);
+        Assert.Equal(CloudBotRunAppService.RESUME_FILE_NAME, Path.GetFileName(_pdfSeenDuringTheRun));
+        Assert.StartsWith(_tempRoot, _pdfSeenDuringTheRun);
+        Assert.False(File.Exists(_pdfSeenDuringTheRun));
+        Assert.Empty(Directory.Exists(_tempRoot) ? Directory.GetFileSystemEntries(_tempRoot) : []);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldGoOnWithoutTheUpload_WhenThePdfIsUnavailable()
+    {
+        // Arrange
+        _resumes.Setup(r => r.OpenFileAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new NotFoundException("Resume not found."));
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Null(result.SkipReason);
+        Assert.Equal(string.Empty, _pdfSeenDuringTheRun);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldThrow_WhenTheJobHasNoUser()
+    {
+        // Arrange
+        _currentUser.SetupGet(c => c.UserId).Returns(0);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RunAsync(SEARCH_ID, CancellationToken.None));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+        _browsers.Verify(b => b.AcquireAsync(It.IsAny<long>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldSkip_WhenTheSearchIsNotTheUsers()
+    {
+        // Arrange: user-filtered repository → another user's search reads as missing
+        _searches.Setup(r => r.GetByIdAsync(SEARCH_ID)).ReturnsAsync((SearchPreference?)null);
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(BotRun.REASON_SEARCH_UNAVAILABLE, result.SkipReason);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldSkip_WhenThereIsNoResume()
+    {
+        // Arrange
+        _resumes.Setup(r => r.GetAsync()).ThrowsAsync(new NotFoundException("Resume not found."));
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(BotRun.REASON_NO_RESUME, result.SkipReason);
+        _browsers.Verify(b => b.AcquireAsync(It.IsAny<long>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldSkip_WhenThereIsNoLinkedInSession()
+    {
+        // Arrange
+        _sessions.Setup(s => s.GetStorageStateAsync()).ReturnsAsync((string?)null);
+        _sessions.Setup(s => s.GetCredentialsAsync()).ReturnsAsync((LinkedInCredentials?)null);
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(BotRun.REASON_NO_LINKEDIN_SESSION, result.SkipReason);
+        _browsers.Verify(b => b.AcquireAsync(It.IsAny<long>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldFailTheAttempt_WithoutTheDetail_WhenTheWatchdogClosesTheContext()
+    {
+        // Arrange: the context is closed while the cycle runs, so Playwright fails with "target closed"
+        _search.Setup(s => s.CollectJobsAsync(_page.Object))
+            .Callback(_contextClosed.Cancel)
+            .ThrowsAsync(new PlaywrightException("Target page, context or browser has been closed"));
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RunAsync(SEARCH_ID, CancellationToken.None));
+
+        // Assert: a failed attempt (retried by the queue), not a shutdown
+        Assert.IsType<InvalidOperationException>(exception);
+        _browser.Verify(b => b.DisposeAsync(), Times.Once);
+        _sessions.Verify(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldBeCancelled_WhenTheRunTimesOut()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource();
+        _search.Setup(s => s.CollectJobsAsync(_page.Object))
+            .Callback(timeout.Cancel)
+            .ThrowsAsync(new PlaywrightException("Target page, context or browser has been closed"));
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RunAsync(SEARCH_ID, timeout.Token));
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(exception);
+        Assert.Empty(Directory.Exists(_tempRoot) ? Directory.GetFileSystemEntries(_tempRoot) : []);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldReturnTheCyclesSkip_AndNotSaveTheSession_WhenTheLoginFails()
+    {
+        // Arrange: storage state only, and it no longer reaches the feed
+        _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/login");
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(BotRun.REASON_LINKEDIN_LOGIN_FAILED, result.SkipReason);
+        _sessions.Verify(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+}
