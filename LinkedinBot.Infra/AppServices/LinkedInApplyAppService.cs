@@ -14,6 +14,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     private readonly ILogger<LinkedInApplyAppService> _logger;
     private readonly int _maxFormSteps;
     private readonly string _resumePdfPath;
+    private readonly bool _saveDiagnostics;
     private bool _resumeUploaded;
     private readonly HashSet<string> _retriedQuestions = new(StringComparer.Ordinal);
     private string? _diagDir;
@@ -23,8 +24,10 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         IChatGptService chatGptService,
         IOptions<JobSearchSettings> settings,
         IOptions<ResumeSettings> resumeSettings,
+        IOptions<BrowserSettings> browserSettings,
         ILogger<LinkedInApplyAppService> logger)
     {
+        _saveDiagnostics = browserSettings.Value.SaveDiagnostics;
         _chatGptService = chatGptService;
         _maxFormSteps = settings.Value.MaxFormSteps;
         _resumePdfPath = string.IsNullOrWhiteSpace(resumeSettings.Value.PdfPath)
@@ -233,11 +236,18 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     }
 
     // ---------- Diagnostics: saves screenshot + HTML + page info per Easy Apply step under ./debug ----------
+    // Off with Browser:SaveDiagnostics=false (required by the SaaS CloudWorker: the files hold the filled form).
 
     private void StartDiagnostics(JobListing job)
     {
+        _diagDir = null;
+        if (!_saveDiagnostics)
+            return;
+
         var slug = new string((job.Title ?? "job").Where(char.IsLetterOrDigit).Take(40).ToArray());
-        _diagDir = Path.GetFullPath(Path.Combine("debug", $"apply-{DateTime.Now:yyyyMMdd-HHmmss}-{slug}"));
+        // Unique suffix: two applications started in the same second never share a folder.
+        _diagDir = Path.GetFullPath(Path.Combine("debug",
+            $"apply-{DateTime.Now:yyyyMMdd-HHmmss}-{slug}-{Guid.NewGuid().ToString("N")[..8]}"));
         _diagSeq = 0;
         Directory.CreateDirectory(_diagDir);
         _logger.LogInformation("[diag] Saving Easy Apply diagnostics to {Dir}", _diagDir);
@@ -720,7 +730,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
 
             _resumeUploaded = true;
-            _logger.LogInformation("Uploaded resume: {Path}", _resumePdfPath);
+            _logger.LogInformation("Uploaded resume.");
             await Task.Delay(3000); // let LinkedIn process the upload
         }
         catch (Exception ex)

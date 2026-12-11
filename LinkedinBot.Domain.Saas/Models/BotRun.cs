@@ -18,6 +18,9 @@ public class BotRun
     public const string REASON_TIMED_OUT_WILL_RETRY = "The run took too long. It will be retried.";
     public const string REASON_TIMED_OUT = "The run took too long on every attempt.";
     public const string REASON_ABANDONED = "The run did not finish in time and was abandoned.";
+    public const string REASON_NO_RESUME = "No resume: upload one in the panel.";
+    public const string REASON_NO_LINKEDIN_SESSION = "No LinkedIn session: connect LinkedIn in the panel.";
+    public const string REASON_LINKEDIN_LOGIN_FAILED = "The LinkedIn session expired or the login was refused: reconnect LinkedIn.";
 
     public static readonly BotRunStatus[] ActiveStatuses = [BotRunStatus.Queued, BotRunStatus.Running, BotRunStatus.Retrying];
 
