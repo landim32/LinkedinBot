@@ -18,6 +18,10 @@ public class SaasDbContext : DbContext
 {
     public const string Schema = "saas";
 
+    /// <summary>Partial index filter of the active bot runs (<see cref="BotRun.ActiveStatuses"/>).</summary>
+    internal static readonly string ACTIVE_BOT_RUN_FILTER =
+        $"status IN ({string.Join(", ", BotRun.ActiveStatuses.Select(s => (int)s))})";
+
     private readonly ICurrentUserAccessor _currentUser;
 
     public DbSet<User> Users { get; set; } = null!;
@@ -33,6 +37,12 @@ public class SaasDbContext : DbContext
 
     /// <summary>LinkedIn session per user for the cloud bot (only ciphertext, see <see cref="LinkedInSession"/>).</summary>
     public DbSet<LinkedInSession> LinkedInSessions { get; set; } = null!;
+
+    /// <summary>Cloud bot pause switch per user (no row = running).</summary>
+    public DbSet<BotState> BotStates { get; set; } = null!;
+
+    /// <summary>Cloud bot runs per user (one Hangfire job each; kept as history and dead-letter).</summary>
+    public DbSet<BotRun> BotRuns { get; set; } = null!;
 
     /// <summary>Data Protection key ring (not user-owned; read by SaasDataProtectionKeyRepository).</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; } = null!;
@@ -191,6 +201,71 @@ public class SaasDbContext : DbContext
 
             // One LinkedIn session per user.
             entity.HasIndex(e => e.UserId).IsUnique().HasDatabaseName("ix_linkedin_sessions_user_id");
+
+            entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+
+        modelBuilder.Entity<BotState>(entity =>
+        {
+            entity.ToTable("bot_states");
+            entity.HasKey(e => e.BotStateId).HasName("bot_states_pkey");
+            entity.Property(e => e.BotStateId).HasColumnName("bot_state_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            // DEFAULT false in the database; EF always sends the value (no sentinel problem with "false").
+            entity.Property(e => e.Paused).HasColumnName("paused").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.PausedAt).HasColumnName("paused_at");
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_user_bot_state")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            // One switch per user.
+            entity.HasIndex(e => e.UserId).IsUnique().HasDatabaseName("ix_bot_states_user_id");
+
+            entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+
+        modelBuilder.Entity<BotRun>(entity =>
+        {
+            entity.ToTable("bot_runs");
+            entity.HasKey(e => e.BotRunId).HasName("bot_runs_pkey");
+            entity.Property(e => e.BotRunId).HasColumnName("bot_run_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.SearchPreferenceId).HasColumnName("search_preference_id");
+            // integer, DEFAULT 1 (Queued); EF always sends the value.
+            entity.Property(e => e.Status).HasColumnName("status").HasDefaultValue(BotRunStatus.Queued).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.Attempts).HasColumnName("attempts").IsRequired();
+            entity.Property(e => e.JobId).HasColumnName("job_id").HasMaxLength(BotRun.JOB_ID_MAX_LENGTH);
+            entity.Property(e => e.Reason).HasColumnName("reason").HasMaxLength(BotRun.REASON_MAX_LENGTH);
+            entity.Property(e => e.QueuedAt).HasColumnName("queued_at").IsRequired();
+            entity.Property(e => e.StartedAt).HasColumnName("started_at");
+            entity.Property(e => e.FinishedAt).HasColumnName("finished_at");
+            entity.Ignore(e => e.IsActive);
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_user_bot_run")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            // Deleting a search keeps its runs (history): the repository clears search_preference_id first.
+            entity.HasOne<SearchPreference>()
+                .WithMany()
+                .HasForeignKey(e => e.SearchPreferenceId)
+                .HasConstraintName("fk_search_preference_bot_run")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            entity.HasIndex(e => new { e.UserId, e.QueuedAt }).HasDatabaseName("ix_bot_runs_user_id_queued_at");
+            entity.HasIndex(e => e.SearchPreferenceId).HasDatabaseName("ix_bot_runs_search_preference_id");
+            entity.HasIndex(e => e.Status).HasDatabaseName("ix_bot_runs_status");
+
+            // At most one active run (Queued, Running, Retrying) per user, even with several dispatchers.
+            entity.HasIndex(e => e.UserId).IsUnique()
+                .HasFilter(ACTIVE_BOT_RUN_FILTER)
+                .HasDatabaseName("ix_bot_runs_user_id_active");
 
             entity.HasQueryFilter(e => e.UserId == CurrentUserId);
         });

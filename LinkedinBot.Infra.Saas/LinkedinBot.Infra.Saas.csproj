@@ -17,6 +17,8 @@
     <!-- Resume (#7): encryption at rest (Data Protection), PDF text extraction and AI Markdown conversion. -->
     <PackageReference Include="Microsoft.AspNetCore.DataProtection" Version="8.0.11" />
     <PackageReference Include="OpenAI" Version="2.1.0" />
+    <!-- Cloud bot queue (#9): Hangfire jobs and client (storage and server are wired by Application/CloudWorker). -->
+    <PackageReference Include="Hangfire.Core" Version="1.8.17" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.23">
       <PrivateAssets>all</PrivateAssets>
@@ -25,6 +27,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Cloud bot (#10): the local bot's LinkedIn services (Infra) and JobAnalyzerService (Domain), resolved through DI. -->
+    <ProjectReference Include="..\LinkedinBot.Infra\LinkedinBot.Infra.csproj" />
+    <ProjectReference Include="..\LinkedinBot.Domain\LinkedinBot.Domain.csproj" />
     <ProjectReference Include="..\LinkedinBot.Domain.Saas\LinkedinBot.Domain.Saas.csproj" />
     <ProjectReference Include="..\LinkedinBot.Infra.Interfaces\LinkedinBot.Infra.Interfaces.csproj" />
     <ProjectReference Include="..\LinkedinBot.DTO\LinkedinBot.DTO.csproj" />
