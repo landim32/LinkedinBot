@@ -8,6 +8,7 @@ using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Saas.Validators;
 using LinkedinBot.Domain.Services.Interfaces;
+using LinkedinBot.DTO.Jobs;
 using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.DTO.Resumes;
@@ -89,6 +90,12 @@ public static class SaasInitializer
         services.AddScoped<IBotStateRepository, SaasBotStateRepository>();
         services.AddScoped<IBotRunRepository, SaasBotRunRepository>();
         services.AddScoped<IBotService, BotService>();
+
+        // Jobs and their status flow (issue #11): the panel reads them, the cloud bot moves them.
+        services.AddScoped<IUserJobRepository, SaasUserJobRepository>();
+        services.AddScoped<IValidator<JobQueryInfo>, JobQueryInfoValidator>();
+        services.AddScoped<IJobService, JobService>();
+        services.AddScoped<IJobTrackingService, JobTrackingService>();
 
         services.AddHealthChecks().AddDbContextCheck<SaasDbContext>("database");
 

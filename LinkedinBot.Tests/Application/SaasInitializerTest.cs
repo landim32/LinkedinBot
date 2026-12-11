@@ -4,6 +4,7 @@ using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Saas.Validators;
+using LinkedinBot.DTO.Jobs;
 using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Resumes;
 using LinkedinBot.DTO.SearchPreferences;
@@ -86,6 +87,33 @@ public class SaasInitializerTest
         // Assert
         Assert.Equal(5, scope.ServiceProvider.GetRequiredService<ICurrentUserAccessor>().UserId);
         Assert.Equal(0, otherScope.ServiceProvider.GetRequiredService<ICurrentUserAccessor>().UserId);
+    }
+
+    [Fact]
+    public void RegisterSaas_ShouldRegisterTheJobServicesAsScoped()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<IJobHistoryAppService>());
+        services.RegisterSaas(Configuration("Host=db"));
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        using var scope = provider.CreateScope();
+
+        // Act
+        var service = scope.ServiceProvider.GetRequiredService<IJobService>();
+
+        // Assert
+        Assert.IsType<JobService>(service);
+        Assert.IsType<JobTrackingService>(scope.ServiceProvider.GetRequiredService<IJobTrackingService>());
+        Assert.IsType<SaasUserJobRepository>(scope.ServiceProvider.GetRequiredService<IUserJobRepository>());
+        Assert.IsType<JobQueryInfoValidator>(scope.ServiceProvider.GetRequiredService<IValidator<JobQueryInfo>>());
+        Assert.All(
+            services.Where(d => d.ServiceType == typeof(IJobService)
+                || d.ServiceType == typeof(IJobTrackingService)
+                || d.ServiceType == typeof(IUserJobRepository)
+                || d.ServiceType == typeof(IValidator<JobQueryInfo>)),
+            d => Assert.Equal(ServiceLifetime.Scoped, d.Lifetime));
     }
 
     [Fact]
