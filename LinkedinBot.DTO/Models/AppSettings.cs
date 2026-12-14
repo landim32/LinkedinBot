@@ -45,6 +45,8 @@ public class BrowserSettings
     public int SlowMo { get; set; } = 500;
     public string UserDataDir { get; set; } = "./user-data";
     public string Channel { get; set; } = "chrome";
+    /// <summary>Browser engine: "chromium" (default, uses Channel) or "firefox".</summary>
+    public string Engine { get; set; } = "chromium";
 }
 
 public class DataConnectionSettings

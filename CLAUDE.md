@@ -78,6 +78,8 @@ Clean Architecture with 10 projects. Dependency flow: Console/Worker → Applica
 - **All persistence config in one section** (`DataConnection`): `Provider`, `ConnectionString`, `FilePath`.
 - **`InteractivePrompt` config** controls unrecognized form behavior: `true` (Console) pauses for user input, `false` (Worker) skips.
 - **Selectors centralized** in `Infra/Constants/Selectors.cs` — update here when LinkedIn changes DOM.
+- **Current LinkedIn layouts (2026):** the login form uses generated ids and a hidden duplicate form, so login fields are matched by `autocomplete`/label and only `:visible` elements; "Entrar" is found by role. In Easy Apply, radio groups have the question in a `<p>` before the `fieldset`, empty `<label>`s drawn as the radio circle and visually hidden inputs (select by clicking the label); validation errors are plain-text `<p>` messages matched by `Selectors.FormErrorTextPattern`. Review/Next both check that the step advanced; a field rejected by the form is asked to the AI again once.
+- **Browser engine** is config-selectable via `Browser:Engine`: `chromium` (default, uses `Channel`) | `firefox`. The Docker Worker uses Firefox: LinkedIn refused the e-mail verification code from headless Chromium. Chromium and Firefox profiles are not compatible, so each engine needs its own `UserDataDir`.
 
 ### DI Lifetimes
 
@@ -97,6 +99,8 @@ All settings use `IOptions<T>` pattern. Section names: `LinkedIn`, `OpenAI`, `Jo
   "ConnectionString": "Data Source=job-history.db"  // used by sqlite/postgres providers
 }
 ```
+
+Other bot settings added for the current LinkedIn layouts: `Browser:Engine` (`chromium` | `firefox`).
 
 Sensitive files (`appsettings.json`, `resume.md`) are gitignored — only `.example` variants are tracked.
 

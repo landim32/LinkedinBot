@@ -145,12 +145,30 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
                 break;
 
             previous = current;
-            await cards.Nth(current - 1).ScrollIntoViewIfNeededAsync();
+            // The list re-renders while it loads: a card counted a moment ago may be replaced before the scroll.
+            // Then count again on the next round instead of failing the whole cycle.
+            if (!await TryScrollIntoViewAsync(cards.Nth(current - 1)))
+                previous = -1;
             await Task.Delay(1200);
         }
 
-        if (previous > 0)
-            await cards.First.ScrollIntoViewIfNeededAsync();
+        if (await cards.CountAsync() > 0)
+            await TryScrollIntoViewAsync(cards.First);
+    }
+
+    private async Task<bool> TryScrollIntoViewAsync(ILocator card)
+    {
+        try
+        {
+            await card.ScrollIntoViewIfNeededAsync(new LocatorScrollIntoViewIfNeededOptions { Timeout = 5000 });
+            return true;
+        }
+        catch (Exception ex) when (ex is PlaywrightException or TimeoutException)
+        {
+            _logger.LogDebug("Job card changed while scrolling the list ({Message}); counting again.",
+                ex.Message.Split('\n')[0]);
+            return false;
+        }
     }
 
     private async Task<JobListing?> ScrapeJobDetailsAsync(IPage page, string jobUrl)

@@ -2,6 +2,16 @@ namespace LinkedinBot.Infra.Constants;
 
 public static class Selectors
 {
+    // Login page. The new LinkedIn login (2026) uses generated ids (e.g. "_R_e3pp...") and renders the
+    // form twice (one hidden copy), so match by the standard autocomplete attribute and keep only visible
+    // elements; the legacy ids stay as a fallback. The sign-in button is no longer type='submit'.
+    public const string LoginEmailInput =
+        "input#username:visible, input[autocomplete~='username']:visible, input[type='email']:visible, input[name='session_key']:visible";
+    public const string LoginEmailLabel = "E-mail ou telefone";
+    public const string LoginPasswordInput = "input#password:visible, input[autocomplete='current-password']:visible";
+    public const string LoginSubmitButton = "button[type='submit']:visible";
+    public const string LoginSubmitButtonText = "Entrar";
+
     // Job search results (new LinkedIn UI at /jobs/search-results/, hashed CSS classes,
     // so selectors rely on componentkey / aria-label / data-testid attributes)
     public const string JobCardContainer = "div[role='button'][componentkey^='job-card-component-ref-']";
@@ -28,6 +38,11 @@ public static class Selectors
     public const string FormFieldset = "fieldset";
     public const string FormLabel = "label";
     public const string FormError = ".artdeco-inline-feedback--error";
+    // New Easy Apply layout: plain-text error messages (no CSS class to rely on)
+    public const string FormErrorTextPattern =
+        "^(Este campo é obrigatório|Valor inválido|Insira um valor válido|Insira uma resposta válida|Digite um número|Insira um número|Selecione uma opção|Faça uma seleção|This field is required|Please enter a valid|Please make a selection)";
+    // Radio groups: legacy <fieldset> and the new role='radiogroup'
+    public const string FormRadioGroup = "fieldset, [role='radiogroup']";
 
     // Job dismiss (X button on the job card / old detail panel)
     public const string JobDismissButton = "button[aria-label^='Fechar vaga de'], button[aria-label='Dispensar']";
