@@ -361,6 +361,7 @@ Write your resume in Markdown format. This is used by the AI to evaluate job com
 | **Browser** | `SlowMo` | Delay between actions (ms) | `500` |
 | **Browser** | `UserDataDir` | Path to persist browser session | `./user-data` |
 | **Browser** | `Channel` | Browser channel (`chrome` for local, `chromium` for Docker) | `chrome` |
+| **Browser** | `Engine` | Browser engine: `chromium` (uses `Channel`) or `firefox` | `chromium` |
 | **Resume** | `MarkdownPath` | Path to your resume.md | `./resume.md` |
 
 ---
