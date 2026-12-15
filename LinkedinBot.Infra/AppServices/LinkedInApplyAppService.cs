@@ -353,7 +353,8 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     if (!await IsFieldInvalidAsync(input) || !_retriedQuestions.Add(questionText))
                         continue;
                     rejected = true;
-                    _logger.LogWarning("Field '{Question}' rejected value '{Value}'. Asking again.", questionText, currentValue);
+                    // The value is not logged: it may come from the resume (constitution, Princípio V).
+                    _logger.LogWarning("Field '{Question}' was rejected by the form. Asking again.", questionText);
                 }
 
                 var inputType = await input.GetAttributeAsync("type") ?? "text";
@@ -534,40 +535,40 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 if (!await fieldset.IsVisibleAsync())
                     continue;
 
-                var radios = fieldset.Locator("input[type='radio']");
+                var radios = fieldset.Locator(Selectors.FormRadioInput);
                 if (await radios.CountAsync() == 0)
                     continue;
 
-                if (await fieldset.Locator("input[type='radio']:checked").CountAsync() > 0)
+                if (await fieldset.Locator(Selectors.FormRadioChecked).CountAsync() > 0)
                     continue;
 
                 // Legacy layout: question in <legend>, option text in <label>.
                 // New layout (2026): question in a <p> before the fieldset (and in each radio's aria-label),
                 // empty <label>s, option text in a <p> next to each radio.
-                var groupJson = await fieldset.EvaluateAsync<string>(@"fs => {
+                var groupJson = await fieldset.EvaluateAsync<string>(@"(fs, sel) => {
                     const text = el => (el?.innerText ?? '').trim();
-                    let question = text(fs.querySelector('legend, span.fb-dash-form-element__label'));
+                    let question = text(fs.querySelector(sel.legacyQuestion));
                     if (!question) {
                         let prev = fs.previousElementSibling;
                         while (prev && !text(prev)) prev = prev.previousElementSibling;
                         question = text(prev);
                     }
-                    const radios = [...fs.querySelectorAll(""input[type='radio']"")];
+                    const radios = [...fs.querySelectorAll(sel.radio)];
                     if (!question && radios.length) question = (radios[0].getAttribute('aria-label') ?? '').trim();
                     const options = radios.map(r => {
-                        const label = r.id ? fs.querySelector(`label[for='${CSS.escape(r.id)}']`) : null;
+                        const label = r.id ? fs.querySelector(sel.labelFor.replace('{0}', CSS.escape(r.id))) : null;
                         let t = text(label);
                         // Walk up until the container holds the option text (but not the other options).
                         let el = r.parentElement;
                         while (!t && el && el !== fs) {
-                            if (el.querySelectorAll(""input[type='radio']"").length > 1) break;
+                            if (el.querySelectorAll(sel.radio).length > 1) break;
                             t = text(el);
                             el = el.parentElement;
                         }
                         return t;
                     });
                     return JSON.stringify({ question, options });
-                }");
+                }", new { radio = Selectors.FormRadioInput, legacyQuestion = Selectors.FormRadioLegacyQuestion, labelFor = Selectors.LabelForFormat });
                 // Returned as JSON: Playwright cannot bind the result to a private nested type.
                 var group = System.Text.Json.JsonSerializer.Deserialize<RadioGroupInfo>(groupJson,
                     new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new RadioGroupInfo();
@@ -607,7 +608,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         var id = await radio.GetAttributeAsync("id");
         if (!string.IsNullOrEmpty(id))
         {
-            var label = fieldset.Locator($"label[for='{id}']");
+            var label = fieldset.Locator(string.Format(Selectors.LabelForFormat, id));
             if (await label.CountAsync() > 0)
             {
                 try { await label.First.ClickAsync(new LocatorClickOptions { Timeout = 5000 }); }

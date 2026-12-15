@@ -112,7 +112,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
     private async Task CompleteVerificationFromConsoleAsync(IPage page)
     {
         var deadline = DateTime.UtcNow.AddMinutes(Math.Max(1, _settings.VerificationCodeTimeoutMinutes));
-        var hint = (await page.Locator("body").InnerTextAsync()).Contains('@')
+        var hint = (await page.Locator(Selectors.PageBody).InnerTextAsync()).Contains('@')
             ? " (check the e-mail of your LinkedIn account)" : "";
 
         _logger.LogWarning(
@@ -190,7 +190,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         // Some login variants do not use autocomplete='username': also match by type/name and by the field label.
         var emailInput = page.Locator(Selectors.LoginEmailInput)
             .Or(page.GetByLabel(Selectors.LoginEmailLabel, new PageGetByLabelOptions { Exact = true })
-                .And(page.Locator("input:visible"))) // the form has a hidden copy: keep only the visible field
+                .And(page.Locator(Selectors.VisibleInput))) // the form has a hidden copy: keep only the visible field
             .First;
         var passwordInput = page.Locator(Selectors.LoginPasswordInput).First;
 
@@ -246,7 +246,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         try
         {
             // Only field attributes, never values.
-            var inputs = await page.Locator("input:visible").EvaluateAllAsync<string[]>(
+            var inputs = await page.Locator(Selectors.VisibleInput).EvaluateAllAsync<string[]>(
                 "els => els.map(e => `type=${e.type} id=${e.id} name=${e.name} autocomplete=${e.autocomplete} aria-label=${e.getAttribute('aria-label')}`)");
             _logger.LogWarning("Visible inputs on the login page: {Inputs}", string.Join(" | ", inputs));
         }

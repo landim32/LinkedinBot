@@ -14,7 +14,7 @@ public static class Selectors
 
     // E-mail verification page ("Enviamos um código para seu e-mail")
     public const string VerificationPagePattern =
-        "Enviamos um código|código de verificação|Insira o código|We sent a code|verification code|Enter the code";
+        "Enviamos um código|código de verificação|Insira o código";
     public const string VerificationCodeInput =
         "input[autocomplete='one-time-code']:visible, input[name='pin']:visible, input[inputmode='numeric']:visible, " +
         "input[type='text']:visible, input[type='number']:visible, input[type='tel']:visible, input:not([type]):visible";
@@ -47,9 +47,19 @@ public static class Selectors
     public const string FormError = ".artdeco-inline-feedback--error";
     // New Easy Apply layout: plain-text error messages (no CSS class to rely on)
     public const string FormErrorTextPattern =
-        "^(Este campo é obrigatório|Valor inválido|Insira um valor válido|Insira uma resposta válida|Digite um número|Insira um número|Selecione uma opção|Faça uma seleção|This field is required|Please enter a valid|Please make a selection)";
+        "^(Este campo é obrigatório|Valor inválido|Insira um valor válido|Insira uma resposta válida|Digite um número|Insira um número|Selecione uma opção|Faça uma seleção)";
     // Radio groups: legacy <fieldset> and the new role='radiogroup'
     public const string FormRadioGroup = "fieldset, [role='radiogroup']";
+    public const string FormRadioInput = "input[type='radio']";
+    public const string FormRadioChecked = "input[type='radio']:checked";
+    // Legacy layout: question inside the fieldset (new layout: a <p> before it)
+    public const string FormRadioLegacyQuestion = "legend, span.fb-dash-form-element__label";
+    // <label for="{id}"> of an input (new layout: an empty label drawn as the radio circle)
+    public const string LabelForFormat = "label[for='{0}']";
+
+    // Generic
+    public const string VisibleInput = "input:visible";
+    public const string PageBody = "body";
 
     // Job dismiss (X button on the job card / old detail panel)
     public const string JobDismissButton = "button[aria-label^='Fechar vaga de'], button[aria-label='Dispensar']";
