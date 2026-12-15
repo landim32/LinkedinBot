@@ -72,10 +72,17 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         catch (TimeoutException)
         {
             await SaveDebugScreenshotAsync(page, "login-verification");
-            _logger.LogWarning(
-                "Login did not redirect to feed. A security verification may be required. " +
-                "Please complete the verification in the browser window. Waiting up to 120 seconds...");
         }
+
+        if (_settings.VerificationCodeFromConsole && await IsVerificationPageAsync(page))
+        {
+            await CompleteVerificationFromConsoleAsync(page);
+            return;
+        }
+
+        _logger.LogWarning(
+            "Login did not redirect to feed. A security verification may be required. " +
+            "Please complete the verification in the browser window. Waiting up to 120 seconds...");
 
         try
         {
@@ -89,6 +96,88 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
                 "Login failed. Could not reach the LinkedIn feed after 120 seconds. " +
                 "Please check credentials or complete any pending verification.");
         }
+    }
+
+    private static async Task<bool> IsVerificationPageAsync(IPage page)
+    {
+        var text = page.GetByText(new System.Text.RegularExpressions.Regex(Selectors.VerificationPagePattern,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        return await text.CountAsync() > 0;
+    }
+
+    /// <summary>
+    /// Asks for the e-mail verification code on the console (e.g. "docker attach linkedinbot-worker"),
+    /// types it like a person and waits for the feed. A wrong code asks again until the timeout.
+    /// </summary>
+    private async Task CompleteVerificationFromConsoleAsync(IPage page)
+    {
+        var deadline = DateTime.UtcNow.AddMinutes(Math.Max(1, _settings.VerificationCodeTimeoutMinutes));
+        var hint = (await page.Locator("body").InnerTextAsync()).Contains('@')
+            ? " (check the e-mail of your LinkedIn account)" : "";
+
+        _logger.LogWarning(
+            "LinkedIn asked for an e-mail verification code{Hint}. Type it in the container terminal: " +
+            "docker attach linkedinbot-worker  (detach with Ctrl+P, Ctrl+Q; Ctrl+C stops the bot). " +
+            "Waiting up to {Minutes} min.", hint, _settings.VerificationCodeTimeoutMinutes);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            Console.Write("\nCódigo de verificação do LinkedIn: ");
+            var line = await ConsoleLineReader.ReadLineAsync(deadline - DateTime.UtcNow);
+
+            if (line is null)
+            {
+                if (ConsoleLineReader.InputClosed)
+                    throw new InvalidOperationException(
+                        "Login failed: LinkedIn asked for a verification code but the console input is not available " +
+                        "(in Docker, the worker needs stdin_open: true and tty: true).");
+                break; // timeout
+            }
+
+            var code = new string(line.Where(char.IsDigit).ToArray());
+            if (code.Length < 4)
+            {
+                Console.WriteLine("Código inválido: digite só os números do e-mail.");
+                continue;
+            }
+
+            var input = page.Locator(Selectors.VerificationCodeInput).First;
+            await input.FillAsync(string.Empty);
+            await input.PressSequentiallyAsync(code, new LocatorPressSequentiallyOptions { Delay = 150 });
+
+            // The page usually submits by itself when the code is complete; otherwise press Enter once.
+            try
+            {
+                await page.WaitForURLAsync(url => !url.Contains("/login") && !url.Contains("/checkpoint"),
+                    new PageWaitForURLOptions { Timeout = 8000 });
+            }
+            catch (TimeoutException)
+            {
+                await input.PressAsync("Enter");
+            }
+
+            try
+            {
+                await page.WaitForURLAsync("**/feed/**", new PageWaitForURLOptions { Timeout = 30000 });
+                Console.WriteLine("Código aceito. Login concluído.");
+                _logger.LogInformation("Login successful after e-mail verification code.");
+                return;
+            }
+            catch (TimeoutException)
+            {
+                await SaveDebugScreenshotAsync(page, "login-code-rejected");
+                if (!await IsVerificationPageAsync(page))
+                    throw new InvalidOperationException(
+                        $"Login failed after the verification code. Current page: {page.Url}");
+
+                Console.WriteLine("O LinkedIn não aceitou o código. Confira o e-mail mais recente e digite de novo.");
+                _logger.LogWarning("Verification code was not accepted. Asking again.");
+            }
+        }
+
+        await SaveDebugScreenshotAsync(page, "login-failed");
+        throw new InvalidOperationException(
+            $"Login failed: no valid verification code within {_settings.VerificationCodeTimeoutMinutes} minutes.");
     }
 
     private async Task SubmitLoginFormAsync(IPage page)

@@ -65,7 +65,7 @@ Clean Architecture with 10 projects. Dependency flow: Console/Worker → Applica
 | **Infra.Sqlite** | SQLite job history (EF Core) | `Repositories/SqliteJobHistoryRepository.cs`, `Data/SqliteJobHistoryDbContext.cs` |
 | **Application** | DI wiring only | `Initializer.cs` — `RegisterServices()` extension method |
 | **Console** | Interactive entry point with Ctrl+C handling | `Program.cs` — orchestration loop with interactive pause |
-| **Worker** | BackgroundService for Docker/headless | `Program.cs`, `LinkedInBotWorker.cs` — scoped DbContext per cycle |
+| **Worker** | BackgroundService for Docker/headless | `Program.cs`, `LinkedInBotWorker.cs` — scoped DbContext per cycle; on login failure it stays paused (no retry) until restarted |
 
 ### Key Design Decisions
 
@@ -80,6 +80,7 @@ Clean Architecture with 10 projects. Dependency flow: Console/Worker → Applica
 - **Selectors centralized** in `Infra/Constants/Selectors.cs` — update here when LinkedIn changes DOM.
 - **Current LinkedIn layouts (2026):** the login form uses generated ids and a hidden duplicate form, so login fields are matched by `autocomplete`/label and only `:visible` elements; "Entrar" is found by role. In Easy Apply, radio groups have the question in a `<p>` before the `fieldset`, empty `<label>`s drawn as the radio circle and visually hidden inputs (select by clicking the label); validation errors are plain-text `<p>` messages matched by `Selectors.FormErrorTextPattern`. Review/Next both check that the step advanced; a field rejected by the form is asked to the AI again once.
 - **Browser engine** is config-selectable via `Browser:Engine`: `chromium` (default, uses `Channel`) | `firefox`. The Docker Worker uses Firefox: LinkedIn refused the e-mail verification code from headless Chromium. Chromium and Firefox profiles are not compatible, so each engine needs its own `UserDataDir`.
+- **Login verification code:** with `LinkedIn:VerificationCodeFromConsole=true` the bot asks for LinkedIn's e-mail code on stdin (`ConsoleLineReader`), for up to `LinkedIn:VerificationCodeTimeoutMinutes` (default 15). Default `false` keeps the original behaviour (wait 120 s for the verification in the browser window).
 
 ### DI Lifetimes
 
@@ -100,7 +101,7 @@ All settings use `IOptions<T>` pattern. Section names: `LinkedIn`, `OpenAI`, `Jo
 }
 ```
 
-Other bot settings added for the current LinkedIn layouts: `Browser:Engine` (`chromium` | `firefox`).
+Other bot settings added for the current LinkedIn layouts: `Browser:Engine` (`chromium` | `firefox`), `LinkedIn:VerificationCodeFromConsole` (default `false`) and `LinkedIn:VerificationCodeTimeoutMinutes` (default `15`).
 
 Sensitive files (`appsettings.json`, `resume.md`) are gitignored — only `.example` variants are tracked.
 
@@ -115,6 +116,8 @@ Sensitive files (`appsettings.json`, `resume.md`) are gitignored — only `.exam
 ## Docker
 
 Single parametrized `Dockerfile` with `ARG PROJECT` (defaults to Console). `docker-compose.yml` services: `postgres` (16-alpine), `worker` (auto-migrates on startup), `linkedinbot` (console, optional profile). Worker overrides: `DataConnection__Provider=postgres`, `DataConnection__ConnectionString=...`, `Browser__Headless=true`, `Browser__Channel=chromium`.
+
+To log in from Docker when LinkedIn asks for the e-mail code, run the Worker with `stdin_open: true`, `tty: true`, `LinkedIn__VerificationCodeFromConsole=true` (and, recommended, `Browser__Engine=firefox` with `Browser__UserDataDir=/app/user-data/firefox`), then `docker attach linkedinbot-worker` and type only the code (detach with Ctrl+P, Ctrl+Q — Ctrl+C stops the bot). If the login fails the Worker pauses instead of exiting, so `restart: unless-stopped` does not loop into new logins; resume with `docker compose restart worker`.
 
 ## SaaS (LinkedinBot.Api) — additive layer
 

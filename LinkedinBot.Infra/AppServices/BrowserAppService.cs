@@ -85,7 +85,15 @@ public class BrowserAppService : IBrowserAppService
         if (_context is not null)
         {
             _logger.LogInformation("Closing browser...");
-            await _context.CloseAsync();
+            try
+            {
+                await _context.CloseAsync();
+            }
+            catch (PlaywrightException ex)
+            {
+                // On shutdown (e.g. Ctrl+C / docker stop) the browser may already be gone.
+                _logger.LogDebug("Browser was already closed: {Message}", ex.Message);
+            }
             _context = null;
         }
 

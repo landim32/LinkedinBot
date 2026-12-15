@@ -12,6 +12,13 @@ public static class Selectors
     public const string LoginSubmitButton = "button[type='submit']:visible";
     public const string LoginSubmitButtonText = "Entrar";
 
+    // E-mail verification page ("Enviamos um código para seu e-mail")
+    public const string VerificationPagePattern =
+        "Enviamos um código|código de verificação|Insira o código|We sent a code|verification code|Enter the code";
+    public const string VerificationCodeInput =
+        "input[autocomplete='one-time-code']:visible, input[name='pin']:visible, input[inputmode='numeric']:visible, " +
+        "input[type='text']:visible, input[type='number']:visible, input[type='tel']:visible, input:not([type]):visible";
+
     // Job search results (new LinkedIn UI at /jobs/search-results/, hashed CSS classes,
     // so selectors rely on componentkey / aria-label / data-testid attributes)
     public const string JobCardContainer = "div[role='button'][componentkey^='job-card-component-ref-']";

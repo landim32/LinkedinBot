@@ -16,10 +16,6 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     private readonly string _resumePdfPath;
     private bool _resumeUploaded;
     private readonly HashSet<string> _retriedQuestions = new(StringComparer.Ordinal);
-    private const string UnknownAnswer = "UNKNOWN";
-
-    private static bool IsUnknownAnswer(string answer) =>
-        answer.Trim().Trim('.', '"', '\'').Equals(UnknownAnswer, StringComparison.OrdinalIgnoreCase);
     private string? _diagDir;
     private int _diagSeq;
 
@@ -363,18 +359,10 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 var inputType = await input.GetAttributeAsync("type") ?? "text";
                 var prompt = rejected
                     ? $"{questionText}\n(The form rejected the previous answer \"{currentValue}\" as invalid. " +
-                      "Reply in exactly the format the question asks for, using only information stated in the resume. " +
-                      $"If the resume does not contain this information, reply exactly {UnknownAnswer} — never guess or invent it.)"
+                      "Reply in exactly the format the question asks for. If the resume does not state it exactly, " +
+                      "give your best estimate based on the information in the resume.)"
                     : questionText;
                 var answer = await _chatGptService.AnswerFormQuestionAsync(prompt);
-
-                if (IsUnknownAnswer(answer))
-                {
-                    // Do not send made-up data: leave the field invalid so the application is aborted.
-                    _logger.LogWarning("The resume has no information for '{Question}'. Leaving the field as is (application will be aborted).",
-                        questionText);
-                    continue;
-                }
 
                 // Sanitize: numeric/phone fields must contain only digits
                 var isNumericField = inputType is "number" or "tel";
@@ -426,11 +414,6 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     questionText = "Additional information or cover letter";
 
                 var answer = await _chatGptService.AnswerFormQuestionAsync(questionText);
-                if (IsUnknownAnswer(answer))
-                {
-                    _logger.LogWarning("The resume has no information for '{Question}'. Leaving the field empty.", questionText);
-                    continue;
-                }
                 await textarea.FillAsync(answer);
 
                 _logger.LogInformation("Filled textarea '{Question}'", questionText);
@@ -506,11 +489,6 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                 var validTexts = validPairs.Select(p => p.Text).ToList();
                 var answer = await _chatGptService.AnswerFormQuestionAsync(questionText, validTexts);
-                if (IsUnknownAnswer(answer))
-                {
-                    _logger.LogWarning("The resume has no information for '{Question}'. Leaving the select unchanged.", questionText);
-                    continue;
-                }
                 var bestMatchText = FindBestMatch(answer, validTexts);
                 var bestMatchValue = validPairs.First(p => p.Text == bestMatchText).Value;
 
@@ -605,11 +583,6 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 }
 
                 var answer = await _chatGptService.AnswerFormQuestionAsync(questionText, labelTexts);
-                if (IsUnknownAnswer(answer))
-                {
-                    _logger.LogWarning("The resume has no information for '{Question}'. Leaving the options unselected.", questionText);
-                    continue;
-                }
                 var bestMatch = FindBestMatch(answer, labelTexts);
                 var index = labelTexts.IndexOf(bestMatch);
                 if (index < 0)

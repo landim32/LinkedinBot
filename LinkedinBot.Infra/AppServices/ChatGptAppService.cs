@@ -120,12 +120,8 @@ public class ChatGptAppService : IChatGptService
 
             Rules:
             - If options are provided, reply with EXACTLY one of the provided options (copy it verbatim)
-            - If the answer cannot be determined from the resume or the rules below and would have to be guessed,
-              reply exactly UNKNOWN (with or without options) — never guess
             - If it's a text field, give a brief, professional answer
             - Never invent experience, skills, certifications or education that are not in the resume
-            - This includes specific information missing from the resume (e.g. a graduation date, a document number,
-              a specific date): reply exactly UNKNOWN
             - If asked about years of experience with a technology, base it strictly on the resume;
               academic study is not professional experience, so answer 0 when the resume shows no professional experience with it
             - If asked about salary expectations, reply with ONLY the integer {_salaryExpectation} (no text, no currency, no dots, no commas — just the number)

@@ -6,6 +6,12 @@ public class LinkedInSettings
 
     public string Email { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
+    /// <summary>
+    /// When LinkedIn asks for an e-mail verification code, ask for it on the console (stdin), e.g. in
+    /// "docker attach". Default false: wait for the verification in the browser window (original behaviour).
+    /// </summary>
+    public bool VerificationCodeFromConsole { get; set; } = false;
+    public int VerificationCodeTimeoutMinutes { get; set; } = 15;
 }
 
 public class OpenAISettings
