@@ -340,6 +340,8 @@ Write your resume in Markdown format. This is used by the AI to evaluate job com
 |---------|---------|-------------|---------|
 | **LinkedIn** | `Email` | Your LinkedIn email | — |
 | **LinkedIn** | `Password` | Your LinkedIn password | — |
+| **LinkedIn** | `VerificationCodeFromConsole` | Ask for the e-mail verification code on the console (Docker: `docker attach linkedinbot-worker`, needs `stdin_open`/`tty`) instead of waiting for the browser window | `false` |
+| **LinkedIn** | `VerificationCodeTimeoutMinutes` | How long to wait for that code | `15` |
 | **OpenAI** | `ApiKey` | OpenAI API key | — |
 | **OpenAI** | `Model` | GPT model to use | `gpt-4o` |
 | **JobSearch** | `Keywords` | Search keywords (supports boolean operators) | — |
