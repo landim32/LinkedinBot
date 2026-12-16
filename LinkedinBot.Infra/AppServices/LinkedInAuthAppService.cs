@@ -168,7 +168,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
                 await SaveDebugScreenshotAsync(page, "login-code-rejected");
                 if (!await IsVerificationPageAsync(page))
                     throw new InvalidOperationException(
-                        $"Login failed after the verification code. Current page: {page.Url}");
+                        $"Login failed after the verification code. Current page: {UrlWithoutQuery(page.Url)}");
 
                 Console.WriteLine("O LinkedIn não aceitou o código. Confira o e-mail mais recente e digite de novo.");
                 _logger.LogWarning("Verification code was not accepted. Asking again.");
@@ -263,11 +263,25 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
             var screenshotPath = Path.GetFullPath(Path.Combine("debug", $"{name}-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
             Directory.CreateDirectory(Path.GetDirectoryName(screenshotPath)!);
             await page.ScreenshotAsync(new PageScreenshotOptions { Path = screenshotPath, FullPage = true });
-            _logger.LogWarning("Login screenshot saved: {Screenshot} | URL: {Url}", screenshotPath, page.Url);
+            _logger.LogWarning("Login screenshot saved: {Screenshot} | URL: {Url}", screenshotPath, UrlWithoutQuery(page.Url));
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not save login screenshot.");
         }
+    }
+
+    /// <summary>
+    /// Page URL without query string or fragment: LinkedIn puts challenge identifiers there
+    /// (constitution, Principle V).
+    /// </summary>
+    private static string UrlWithoutQuery(string? url)
+    {
+        if (string.IsNullOrEmpty(url))
+            return string.Empty;
+
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            ? uri.GetLeftPart(UriPartial.Path)
+            : url.Split('?', '#')[0];
     }
 }
