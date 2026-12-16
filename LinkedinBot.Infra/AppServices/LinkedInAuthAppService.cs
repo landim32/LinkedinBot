@@ -122,7 +122,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
 
         while (DateTime.UtcNow < deadline)
         {
-            Console.Write("\nCódigo de verificação do LinkedIn: ");
+            ConsoleLineReader.Prompt("\nCódigo de verificação do LinkedIn: ");
             var line = await ConsoleLineReader.ReadLineAsync(deadline - DateTime.UtcNow);
 
             if (line is null)
@@ -137,7 +137,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
             var code = new string(line.Where(char.IsDigit).ToArray());
             if (code.Length < 4)
             {
-                Console.WriteLine("Código inválido: digite só os números do e-mail.");
+                ConsoleLineReader.Tell("Código inválido: digite só os números do e-mail.");
                 continue;
             }
 
@@ -159,7 +159,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
             try
             {
                 await page.WaitForURLAsync("**/feed/**", new PageWaitForURLOptions { Timeout = 30000 });
-                Console.WriteLine("Código aceito. Login concluído.");
+                ConsoleLineReader.Tell("Código aceito. Login concluído.");
                 _logger.LogInformation("Login successful after e-mail verification code.");
                 return;
             }
@@ -170,7 +170,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
                     throw new InvalidOperationException(
                         $"Login failed after the verification code. Current page: {UrlWithoutQuery(page.Url)}");
 
-                Console.WriteLine("O LinkedIn não aceitou o código. Confira o e-mail mais recente e digite de novo.");
+                ConsoleLineReader.Tell("O LinkedIn não aceitou o código. Confira o e-mail mais recente e digite de novo.");
                 _logger.LogWarning("Verification code was not accepted. Asking again.");
             }
         }
