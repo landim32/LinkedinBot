@@ -519,7 +519,8 @@ Edit `LinkedinBot.Worker/appsettings.json` — set your LinkedIn/OpenAI credenti
   },
   "Browser": {
     "Headless": true,
-    "Channel": "chromium"
+    "Engine": "firefox",
+    "UserDataDir": "/app/user-data/firefox"
   }
 }
 ```
@@ -531,6 +532,41 @@ docker compose up --build
 ```
 
 This starts PostgreSQL + Worker. The Worker auto-applies database migrations on startup.
+
+#### Login verification code
+
+`docker-compose.yml` already runs the Worker with Firefox (LinkedIn refused the e-mail code from headless Chromium), with `stdin_open`/`tty` and `LinkedIn__VerificationCodeFromConsole=true`. When the log asks for the code:
+
+```bash
+docker attach linkedinbot-worker   # type only the code; detach with Ctrl+P, Ctrl+Q (Ctrl+C stops the bot)
+```
+
+Login screenshots are saved to `./docker-debug/` (gitignored: they show your e-mail). If the login fails, the Worker pauses instead of retrying; resume with `docker compose restart worker`.
+
+#### Optional `.env`
+
+Without a `.env` file the defaults above apply. To change them, run `cp .env.example .env`:
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `BROWSER_ENGINE` | `firefox` | `chromium` uses `Browser__Channel` instead |
+| `BROWSER_USER_DATA_DIR` | `/app/user-data/firefox` | Browser profile folder; use one per engine |
+| `LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE` | `true` | `false` waits 120 s for the verification in the browser window |
+
+#### Personal override (optional)
+
+`docker-compose.override.yml` is gitignored and should hold only your personal paths. For example, to mount your resume PDF:
+
+```yaml
+services:
+  worker:
+    volumes:
+      - ./LinkedinBot.Worker/appsettings.json:/app/appsettings.json:ro
+      - ./LinkedinBot.Worker/resume.md:/app/resume.md:ro
+      - /path/to/your/resume.pdf:/app/resume.pdf:ro
+    environment:
+      Resume__PdfPath: /app/resume.pdf
+```
 
 #### 3. Stop
 
@@ -567,7 +603,7 @@ environment:
   - DataConnection__Provider=postgres
   - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
   - Browser__Headless=true
-  - Browser__Channel=chromium
+  - Browser__Engine=firefox
 ```
 
 ### Persistent Data (Volumes)
@@ -577,6 +613,7 @@ environment:
 | `postgres-data` | PostgreSQL database (job history) |
 | `worker-userdata` | Browser session data (login persistence) |
 | `worker-logs` | Daily rolling log files |
+| `./docker-debug` (bind mount) | Login screenshots |
 
 ---
 
