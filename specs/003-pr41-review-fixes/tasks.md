@@ -165,8 +165,8 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 ## Phase 11: Polish & verificação
 
 - [X] T028 Rodar o quickstart §1–§7 e §9: `dotnet build LinkedinBot.sln` (0/0), `dotnet test LinkedinBot.Tests` (269/269), compose, `check-ignore`, `git log --oneline b46bec6..HEAD` (um agente por commit, nada fora da revisão); depois `dotnet build-server shutdown` e matar órfãos MSBuild/VBCSCompiler desta sessão
-- [ ] T029 Perguntar ao usuário se autoriza a execução real do Worker no Docker (quickstart §8, login na conta real). Só se autorizar: subir, acompanhar os logs e, se o login não chegar ao feed, `docker compose stop worker` na hora e analisar `./docker-debug/`
-- [ ] T030 Relatório final ao usuário: commit de cada item (1–9); resultado de build/testes/compose/execução real; lista de sugestões fora da revisão (senha do Postgres e connection strings no compose, `.dockerignore`, `*.env`/`!.env.example`, query string no log de busca, texto do Ctrl+C, mistura de idiomas no terminal, alerta do GitGuardian em `ad392b3`); perguntar se deve fazer push do `para-docker` e como tratar a PR #41 (sem merge)
+- [X] T029 Perguntar ao usuário se autoriza a execução real do Worker no Docker (quickstart §8, login na conta real). Só se autorizar: subir, acompanhar os logs e, se o login não chegar ao feed, `docker compose stop worker` na hora e analisar `./docker-debug/`
+- [X] T030 Relatório final ao usuário: commit de cada item (1–9); resultado de build/testes/compose/execução real; lista de sugestões fora da revisão (senha do Postgres e connection strings no compose, `.dockerignore`, `*.env`/`!.env.example`, query string no log de busca, texto do Ctrl+C, mistura de idiomas no terminal, alerta do GitGuardian em `ad392b3`); perguntar se deve fazer push do `para-docker` e como tratar a PR #41 (sem merge)
 
 ---
 
