@@ -38,15 +38,15 @@ services:
       # Login screenshots (they show the e-mail; folder is gitignored)
       - ./docker-debug:/app/debug
     environment:
-      - Browser__Headless=true
-      - Browser__Channel=chromium
+      Browser__Headless: "true"
+      Browser__Channel: chromium
       # Firefox: LinkedIn refused the verification code from headless Chromium. One profile folder per engine.
-      - Browser__Engine=firefox
-      - Browser__UserDataDir=/app/user-data/firefox
-      - LinkedIn__VerificationCodeFromConsole=true
-      - DataConnection__Provider=postgres
-      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
-      - JobSearch__InteractivePrompt=false
+      Browser__Engine: ${BROWSER_ENGINE:-firefox}
+      Browser__UserDataDir: ${BROWSER_USER_DATA_DIR:-/app/user-data/firefox}
+      LinkedIn__VerificationCodeFromConsole: ${LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE:-true}
+      DataConnection__Provider: postgres
+      DataConnection__ConnectionString: Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      JobSearch__InteractivePrompt: "false"
 
   api:
     build:
