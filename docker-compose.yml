@@ -35,6 +35,8 @@ services:
       - ./LinkedinBot.Worker/resume.md:/app/resume.md:ro
       - worker-userdata:/app/user-data
       - worker-logs:/app/logs
+      # Login screenshots (they show the e-mail; folder is gitignored)
+      - ./docker-debug:/app/debug
     environment:
       - Browser__Headless=true
       - Browser__Channel=chromium
