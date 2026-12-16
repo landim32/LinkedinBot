@@ -49,9 +49,9 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Independent Test**: quickstart §2 — nenhum `page.Url` direto em log ou exceção do `LinkedInAuthAppService`.
 
-- [ ] T003 [US1] Em `LinkedinBot.Infra/AppServices/LinkedInAuthAppService.cs`, criar no fim da classe `private static string UrlWithoutQuery(string? url)`: vazio/nulo → `""`; `Uri.TryCreate(url, UriKind.Absolute, out var uri)` → `uri.GetLeftPart(UriPartial.Path)`; senão, cortar no primeiro `?` ou `#` (`url.Split('?', '#')[0]`). Comentário XML: "Page URL without query string or fragment: LinkedIn puts challenge identifiers there (constitution, Principle V)."
-- [ ] T004 [US1] No mesmo arquivo, trocar `{page.Url}` por `{UrlWithoutQuery(page.Url)}` na exceção `"Login failed after the verification code. Current page: ..."` (~linha 171) e `page.Url` por `UrlWithoutQuery(page.Url)` no `_logger.LogWarning("Login screenshot saved: {Screenshot} | URL: {Url}", ...)` de `SaveDebugScreenshotAsync` (~linha 266). Não mexer em outros usos de `page.Url` (ex.: `WaitForURLAsync`, comparações)
-- [ ] T005 [US1] `dotnet build LinkedinBot.sln` (0 avisos, 0 erros) e commit do `dotnet-developer`: `fix: log the login page URL without its query string`
+- [X] T003 [US1] Em `LinkedinBot.Infra/AppServices/LinkedInAuthAppService.cs`, criar no fim da classe `private static string UrlWithoutQuery(string? url)`: vazio/nulo → `""`; `Uri.TryCreate(url, UriKind.Absolute, out var uri)` → `uri.GetLeftPart(UriPartial.Path)`; senão, cortar no primeiro `?` ou `#` (`url.Split('?', '#')[0]`). Comentário XML: "Page URL without query string or fragment: LinkedIn puts challenge identifiers there (constitution, Principle V)."
+- [X] T004 [US1] No mesmo arquivo, trocar `{page.Url}` por `{UrlWithoutQuery(page.Url)}` na exceção `"Login failed after the verification code. Current page: ..."` (~linha 171) e `page.Url` por `UrlWithoutQuery(page.Url)` no `_logger.LogWarning("Login screenshot saved: {Screenshot} | URL: {Url}", ...)` de `SaveDebugScreenshotAsync` (~linha 266). Não mexer em outros usos de `page.Url` (ex.: `WaitForURLAsync`, comparações)
+- [X] T005 [US1] `dotnet build LinkedinBot.sln` (0 avisos, 0 erros) e commit do `dotnet-developer`: `fix: log the login page URL without its query string`
 
 **Checkpoint**: item 1 resolvido.
 
@@ -63,8 +63,8 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Independent Test**: quickstart §4 — `docker compose -f docker-compose.yml config` mostra as 3 variáveis e `stdin_open`/`tty`.
 
-- [ ] T006 [US2] Em `docker-compose.yml`, serviço `worker`: acrescentar `stdin_open: true` e `tty: true` (depois de `restart`, com comentário `# Lets "docker attach linkedinbot-worker" type LinkedIn's e-mail verification code`) e, no `environment` (ainda em lista), acrescentar `- Browser__Engine=firefox`, `- Browser__UserDataDir=/app/user-data/firefox` e `- LinkedIn__VerificationCodeFromConsole=true`, com comentário curto: Firefox porque o LinkedIn recusou o código vindo do Chromium headless; perfil separado por engine. Não mexer nos serviços `postgres`, `api`, `linkedinbot`
-- [ ] T007 [US2] `docker compose -f docker-compose.yml config --quiet` e commit do `devops-engineer`: `fix: run the Docker Worker with Firefox and the console verification code by default`
+- [X] T006 [US2] Em `docker-compose.yml`, serviço `worker`: acrescentar `stdin_open: true` e `tty: true` (depois de `restart`, com comentário `# Lets "docker attach linkedinbot-worker" type LinkedIn's e-mail verification code`) e, no `environment` (ainda em lista), acrescentar `- Browser__Engine=firefox`, `- Browser__UserDataDir=/app/user-data/firefox` e `- LinkedIn__VerificationCodeFromConsole=true`, com comentário curto: Firefox porque o LinkedIn recusou o código vindo do Chromium headless; perfil separado por engine. Não mexer nos serviços `postgres`, `api`, `linkedinbot`
+- [X] T007 [US2] `docker compose -f docker-compose.yml config --quiet` e commit do `devops-engineer`: `fix: run the Docker Worker with Firefox and the console verification code by default`
 
 **Checkpoint**: compose do item 5 pronto.
 
@@ -76,8 +76,8 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Independent Test**: quickstart §5 — `git check-ignore -v --no-index` aponta para `.gitignore`.
 
-- [ ] T008 [P] [US3] Em `.gitignore`, acrescentar ao fim a seção `## Docker local files (personal paths, secrets, login screenshots with the e-mail)` com `.env`, `docker-compose.override.yml` e `docker-debug/`. Nada mais (não acrescentar `*.env` nem mudar `.dockerignore`)
-- [ ] T009 [US3] Conferir `git check-ignore -v --no-index .env docker-compose.override.yml docker-debug/x.png` e que `git status` não lista `.env`; commit do `devops-engineer`: `fix: ignore the Docker .env, override and debug folder`
+- [X] T008 [P] [US3] Em `.gitignore`, acrescentar ao fim a seção `## Docker local files (personal paths, secrets, login screenshots with the e-mail)` com `.env`, `docker-compose.override.yml` e `docker-debug/`. Nada mais (não acrescentar `*.env` nem mudar `.dockerignore`)
+- [X] T009 [US3] Conferir `git check-ignore -v --no-index .env docker-compose.override.yml docker-debug/x.png` e que `git status` não lista `.env`; commit do `devops-engineer`: `fix: ignore the Docker .env, override and debug folder`
 
 **Checkpoint**: item 7 resolvido.
 
@@ -89,10 +89,10 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Independent Test**: quickstart §4 — bind `./docker-debug:/app/debug` no `worker`; mensagem de pausa cita `./docker-debug`.
 
-- [ ] T010 [US4] Em `docker-compose.yml`, serviço `worker`, `volumes`: acrescentar `- ./docker-debug:/app/debug` com comentário `# Login screenshots (they show the e-mail; folder is gitignored)`
-- [ ] T011 [US4] `docker compose -f docker-compose.yml config --quiet` e commit do `devops-engineer`: `fix: keep the Worker login screenshots in ./docker-debug`
-- [ ] T012 [P] [US4] Em `LinkedinBot.Worker/LinkedInBotWorker.cs`, `PauseAfterLoginFailureAsync`: trocar `"Check the screenshots in ./debug, then run: docker compose restart worker"` por `"Check the screenshots in ./debug (Docker: ./docker-debug), then restart it (Docker: docker compose restart worker)"`. Nível `Error` igual
-- [ ] T013 [US4] `dotnet build LinkedinBot.sln` e commit do `dotnet-developer`: `fix: point the Worker pause message to the Docker screenshots folder`
+- [X] T010 [US4] Em `docker-compose.yml`, serviço `worker`, `volumes`: acrescentar `- ./docker-debug:/app/debug` com comentário `# Login screenshots (they show the e-mail; folder is gitignored)`
+- [X] T011 [US4] `docker compose -f docker-compose.yml config --quiet` e commit do `devops-engineer`: `fix: keep the Worker login screenshots in ./docker-debug`
+- [X] T012 [P] [US4] Em `LinkedinBot.Worker/LinkedInBotWorker.cs`, `PauseAfterLoginFailureAsync`: trocar `"Check the screenshots in ./debug, then run: docker compose restart worker"` por `"Check the screenshots in ./debug (Docker: ./docker-debug), then restart it (Docker: docker compose restart worker)"`. Nível `Error` igual
+- [X] T013 [US4] `dotnet build LinkedinBot.sln` e commit do `dotnet-developer`: `fix: point the Worker pause message to the Docker screenshots folder`
 
 **Checkpoint**: item 8 resolvido.
 
@@ -104,9 +104,9 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Independent Test**: quickstart §3.
 
-- [ ] T014 [US5] Em `LinkedinBot.Infra/AppServices/ConsoleLineReader.cs`, acrescentar `public static void Prompt(string text) => Console.Write(text);` e `public static void Tell(string text) => Console.WriteLine(text);`, com comentário XML na classe ou nos métodos: "Talks to the person at the terminal (questions and answers in pt-BR). It is deliberately not logged through Serilog: these are prompts, not log events." Atualizar o `<summary>` da classe para dizer que ela lê e escreve no terminal
-- [ ] T015 [US5] Em `LinkedinBot.Infra/AppServices/LinkedInAuthAppService.cs`, trocar as 4 chamadas pelos métodos novos, com o mesmo texto (data-model.md): `Console.Write("\nCódigo de verificação do LinkedIn: ")` → `ConsoleLineReader.Prompt(...)`; as três `Console.WriteLine(...)` → `ConsoleLineReader.Tell(...)`. Conferir `grep -n "Console\.Write" LinkedinBot.Infra/AppServices/LinkedInAuthAppService.cs` vazio
-- [ ] T016 [US5] `dotnet build LinkedinBot.sln` e commit do `dotnet-developer`: `fix: write the login terminal prompts through ConsoleLineReader`
+- [X] T014 [US5] Em `LinkedinBot.Infra/AppServices/ConsoleLineReader.cs`, acrescentar `public static void Prompt(string text) => Console.Write(text);` e `public static void Tell(string text) => Console.WriteLine(text);`, com comentário XML na classe ou nos métodos: "Talks to the person at the terminal (questions and answers in pt-BR). It is deliberately not logged through Serilog: these are prompts, not log events." Atualizar o `<summary>` da classe para dizer que ela lê e escreve no terminal
+- [X] T015 [US5] Em `LinkedinBot.Infra/AppServices/LinkedInAuthAppService.cs`, trocar as 4 chamadas pelos métodos novos, com o mesmo texto (data-model.md): `Console.Write("\nCódigo de verificação do LinkedIn: ")` → `ConsoleLineReader.Prompt(...)`; as três `Console.WriteLine(...)` → `ConsoleLineReader.Tell(...)`. Conferir `grep -n "Console\.Write" LinkedinBot.Infra/AppServices/LinkedInAuthAppService.cs` vazio
+- [X] T016 [US5] `dotnet build LinkedinBot.sln` e commit do `dotnet-developer`: `fix: write the login terminal prompts through ConsoleLineReader`
 
 **Checkpoint**: item 2 resolvido.
 
@@ -120,9 +120,9 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Depende de**: T006 (variáveis novas no compose).
 
-- [ ] T017 [US6] Em `docker-compose.yml`, serviço `worker`, reescrever `environment` em mapa, na ordem e com os valores de data-model.md: `Browser__Headless: "true"`, `Browser__Channel: chromium`, `Browser__Engine: ${BROWSER_ENGINE:-firefox}`, `Browser__UserDataDir: ${BROWSER_USER_DATA_DIR:-/app/user-data/firefox}`, `LinkedIn__VerificationCodeFromConsole: ${LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE:-true}`, `DataConnection__Provider: postgres`, `DataConnection__ConnectionString:` com o mesmo texto de hoje, `JobSearch__InteractivePrompt: "false"`. Manter os comentários da T006. Não mexer nos outros serviços
-- [ ] T018 [P] [US6] Criar `.env.example` na raiz com cabeçalho (`# Copy to .env (gitignored). Every value is optional: without .env the defaults in docker-compose.yml apply.`), uma seção `# Worker — browser and LinkedIn login` com `BROWSER_ENGINE=firefox`, `BROWSER_USER_DATA_DIR=/app/user-data/firefox` e `LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE=true`, cada uma com um comentário de uma linha (contracts/worker-docker.md). Sem secrets; não incluir variáveis da API nem do Postgres
-- [ ] T019 [US6] `docker compose -f docker-compose.yml config` e comparar o bloco `worker.environment` com o da T007 (mesmos valores efetivos); commit do `devops-engineer`: `fix: write the Worker environment as a map with .env defaults`
+- [X] T017 [US6] Em `docker-compose.yml`, serviço `worker`, reescrever `environment` em mapa, na ordem e com os valores de data-model.md: `Browser__Headless: "true"`, `Browser__Channel: chromium`, `Browser__Engine: ${BROWSER_ENGINE:-firefox}`, `Browser__UserDataDir: ${BROWSER_USER_DATA_DIR:-/app/user-data/firefox}`, `LinkedIn__VerificationCodeFromConsole: ${LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE:-true}`, `DataConnection__Provider: postgres`, `DataConnection__ConnectionString:` com o mesmo texto de hoje, `JobSearch__InteractivePrompt: "false"`. Manter os comentários da T006. Não mexer nos outros serviços
+- [X] T018 [P] [US6] Criar `.env.example` na raiz com cabeçalho (`# Copy to .env (gitignored). Every value is optional: without .env the defaults in docker-compose.yml apply.`), uma seção `# Worker — browser and LinkedIn login` com `BROWSER_ENGINE=firefox`, `BROWSER_USER_DATA_DIR=/app/user-data/firefox` e `LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE=true`, cada uma com um comentário de uma linha (contracts/worker-docker.md). Sem secrets; não incluir variáveis da API nem do Postgres
+- [X] T019 [US6] `docker compose -f docker-compose.yml config` e comparar o bloco `worker.environment` com o da T007 (mesmos valores efetivos); commit do `devops-engineer`: `fix: write the Worker environment as a map with .env defaults`
 
 **Checkpoint**: item 6 resolvido.
 
@@ -136,12 +136,12 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Depende de**: T007, T011, T019.
 
-- [ ] T020 [US2] Em `README.md`, seção "🐳 Docker Setup → Worker": no exemplo JSON do passo "1. Configure", trocar `"Channel": "chromium"` por `"Engine": "firefox"` e `"UserDataDir": "/app/user-data/firefox"`; depois do passo "2. Build and run", acrescentar um passo "Login verification code" explicando que o compose já sobe o Worker com Firefox, `stdin_open`/`tty` e `LinkedIn__VerificationCodeFromConsole=true`: quando o log pedir, `docker attach linkedinbot-worker`, digitar só o código, sair com Ctrl+P, Ctrl+Q; screenshots do login em `./docker-debug/` (gitignored); com falha de login o Worker pausa, retomar com `docker compose restart worker`
-- [ ] T021 [US2] Em `README.md`, mesma seção: acrescentar "Optional `.env`" apontando para `.env.example` (`cp .env.example .env`) com as 3 variáveis; na tabela "Persistent Data (Volumes)" acrescentar a linha `./docker-debug` (bind mount) — login screenshots; no bloco "Environment Variable Overrides", trocar `- Browser__Channel=chromium` por `- Browser__Engine=firefox` (o resto do bloco fica)
-- [ ] T022 [US7] Em `README.md`, mesma seção: acrescentar "Personal override (optional)" com o exemplo de `docker-compose.override.yml` de contracts/worker-docker.md (montando `./LinkedinBot.Worker/appsettings.json`, `./LinkedinBot.Worker/resume.md`, o PDF pessoal e `Resume__PdfPath` em formato de mapa) e a frase de que o arquivo é gitignored e deve ter só caminhos pessoais
-- [ ] T023 [US2] Commit do `analyst` (só `README.md`): `fix: document the Docker Worker defaults, .env and personal override`
-- [ ] T024 [US2] Em `CLAUDE.md`, seção "## Docker": trocar `Browser__Headless=true, Browser__Channel=chromium` por `Browser__Headless=true, Browser__Engine=firefox (Browser__UserDataDir=/app/user-data/firefox)`; reescrever o parágrafo do código de verificação para dizer que o compose já liga `stdin_open`/`tty` e `LinkedIn__VerificationCodeFromConsole=true` (valores do `.env`, ver `.env.example`), mantendo `docker attach`, Ctrl+P/Ctrl+Q, a pausa e o `docker compose restart worker`; acrescentar que os screenshots do login vão para `./docker-debug` e que `.env`, `docker-compose.override.yml` e `docker-debug/` são gitignored. Não mudar outras seções
-- [ ] T025 [US2] Commit do `analyst` (só `CLAUDE.md`): `fix: align CLAUDE.md with the Docker Worker compose`
+- [X] T020 [US2] Em `README.md`, seção "🐳 Docker Setup → Worker": no exemplo JSON do passo "1. Configure", trocar `"Channel": "chromium"` por `"Engine": "firefox"` e `"UserDataDir": "/app/user-data/firefox"`; depois do passo "2. Build and run", acrescentar um passo "Login verification code" explicando que o compose já sobe o Worker com Firefox, `stdin_open`/`tty` e `LinkedIn__VerificationCodeFromConsole=true`: quando o log pedir, `docker attach linkedinbot-worker`, digitar só o código, sair com Ctrl+P, Ctrl+Q; screenshots do login em `./docker-debug/` (gitignored); com falha de login o Worker pausa, retomar com `docker compose restart worker`
+- [X] T021 [US2] Em `README.md`, mesma seção: acrescentar "Optional `.env`" apontando para `.env.example` (`cp .env.example .env`) com as 3 variáveis; na tabela "Persistent Data (Volumes)" acrescentar a linha `./docker-debug` (bind mount) — login screenshots; no bloco "Environment Variable Overrides", trocar `- Browser__Channel=chromium` por `- Browser__Engine=firefox` (o resto do bloco fica)
+- [X] T022 [US7] Em `README.md`, mesma seção: acrescentar "Personal override (optional)" com o exemplo de `docker-compose.override.yml` de contracts/worker-docker.md (montando `./LinkedinBot.Worker/appsettings.json`, `./LinkedinBot.Worker/resume.md`, o PDF pessoal e `Resume__PdfPath` em formato de mapa) e a frase de que o arquivo é gitignored e deve ter só caminhos pessoais
+- [X] T023 [US2] Commit do `analyst` (só `README.md`): `fix: document the Docker Worker defaults, .env and personal override`
+- [X] T024 [US2] Em `CLAUDE.md`, seção "## Docker": trocar `Browser__Headless=true, Browser__Channel=chromium` por `Browser__Headless=true, Browser__Engine=firefox (Browser__UserDataDir=/app/user-data/firefox)`; reescrever o parágrafo do código de verificação para dizer que o compose já liga `stdin_open`/`tty` e `LinkedIn__VerificationCodeFromConsole=true` (valores do `.env`, ver `.env.example`), mantendo `docker attach`, Ctrl+P/Ctrl+Q, a pausa e o `docker compose restart worker`; acrescentar que os screenshots do login vão para `./docker-debug` e que `.env`, `docker-compose.override.yml` e `docker-debug/` são gitignored. Não mudar outras seções
+- [X] T025 [US2] Commit do `analyst` (só `CLAUDE.md`): `fix: align CLAUDE.md with the Docker Worker compose`
 
 **Checkpoint**: itens 5 e 9 resolvidos.
 
@@ -155,8 +155,8 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 **Depende de**: T019 (lista final de variáveis).
 
-- [ ] T026 [US8] Rodar `/speckit.constitution` (nunca editar `.specify/memory/constitution.md` à mão) pedindo: PATCH 3.0.0 → 3.0.1; na tabela "Variáveis de Ambiente", acrescentar `Browser__Channel` (Não; canal do Chromium, ignorado com Firefox), `Browser__Engine` (Não; `chromium` padrão, `firefox` no Worker do Docker), `Browser__UserDataDir` (Não; perfil do navegador, um por engine), `LinkedIn__VerificationCodeFromConsole` (Não; pede o código por e-mail no terminal, `true` no Worker do Docker) e `JobSearch__InteractivePrompt` (Não; `false` no Worker); Sync Impact Report atualizado; `Last Amended` 2026-12-16; nenhuma outra mudança
-- [ ] T027 [US8] Conferir que toda chave do `worker.environment` do compose aparece na tabela; commit próprio: `fix: list the Docker Worker environment variables in the constitution (3.0.1)`
+- [X] T026 [US8] Rodar `/speckit.constitution` (nunca editar `.specify/memory/constitution.md` à mão) pedindo: PATCH 3.0.0 → 3.0.1; na tabela "Variáveis de Ambiente", acrescentar `Browser__Channel` (Não; canal do Chromium, ignorado com Firefox), `Browser__Engine` (Não; `chromium` padrão, `firefox` no Worker do Docker), `Browser__UserDataDir` (Não; perfil do navegador, um por engine), `LinkedIn__VerificationCodeFromConsole` (Não; pede o código por e-mail no terminal, `true` no Worker do Docker) e `JobSearch__InteractivePrompt` (Não; `false` no Worker); Sync Impact Report atualizado; `Last Amended` 2026-12-16; nenhuma outra mudança
+- [X] T027 [US8] Conferir que toda chave do `worker.environment` do compose aparece na tabela; commit próprio: `fix: list the Docker Worker environment variables in the constitution (3.0.1)`
 
 **Checkpoint**: item 4 resolvido.
 
@@ -164,7 +164,7 @@ Nenhuma tarefa bloqueante: as histórias mexem em arquivos já existentes.
 
 ## Phase 11: Polish & verificação
 
-- [ ] T028 Rodar o quickstart §1–§7 e §9: `dotnet build LinkedinBot.sln` (0/0), `dotnet test LinkedinBot.Tests` (269/269), compose, `check-ignore`, `git log --oneline b46bec6..HEAD` (um agente por commit, nada fora da revisão); depois `dotnet build-server shutdown` e matar órfãos MSBuild/VBCSCompiler desta sessão
+- [X] T028 Rodar o quickstart §1–§7 e §9: `dotnet build LinkedinBot.sln` (0/0), `dotnet test LinkedinBot.Tests` (269/269), compose, `check-ignore`, `git log --oneline b46bec6..HEAD` (um agente por commit, nada fora da revisão); depois `dotnet build-server shutdown` e matar órfãos MSBuild/VBCSCompiler desta sessão
 - [ ] T029 Perguntar ao usuário se autoriza a execução real do Worker no Docker (quickstart §8, login na conta real). Só se autorizar: subir, acompanhar os logs e, se o login não chegar ao feed, `docker compose stop worker` na hora e analisar `./docker-debug/`
 - [ ] T030 Relatório final ao usuário: commit de cada item (1–9); resultado de build/testes/compose/execução real; lista de sugestões fora da revisão (senha do Postgres e connection strings no compose, `.dockerignore`, `*.env`/`!.env.example`, query string no log de busca, texto do Ctrl+C, mistura de idiomas no terminal, alerta do GitGuardian em `ad392b3`); perguntar se deve fazer push do `para-docker` e como tratar a PR #41 (sem merge)
 
