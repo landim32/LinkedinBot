@@ -289,7 +289,7 @@ public class LinkedInBotWorker : BackgroundService
     {
         _logger.LogError(
             "Worker paused: no new login attempts until it is restarted. " +
-            "Check the screenshots in ./debug, then run: docker compose restart worker");
+            "Check the screenshots in ./debug (Docker: ./docker-debug), then restart it (Docker: docker compose restart worker)");
         try { await Task.Delay(Timeout.Infinite, stoppingToken); }
         catch (OperationCanceledException) { }
     }
