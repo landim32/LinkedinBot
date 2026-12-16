@@ -115,9 +115,9 @@ Sensitive files (`appsettings.json`, `resume.md`) are gitignored — only `.exam
 
 ## Docker
 
-Single parametrized `Dockerfile` with `ARG PROJECT` (defaults to Console). `docker-compose.yml` services: `postgres` (16-alpine), `worker` (auto-migrates on startup), `linkedinbot` (console, optional profile). Worker overrides: `DataConnection__Provider=postgres`, `DataConnection__ConnectionString=...`, `Browser__Headless=true`, `Browser__Channel=chromium`.
+Single parametrized `Dockerfile` with `ARG PROJECT` (defaults to Console). `docker-compose.yml` services: `postgres` (16-alpine), `worker` (auto-migrates on startup), `linkedinbot` (console, optional profile). Worker overrides: `DataConnection__Provider=postgres`, `DataConnection__ConnectionString=...`, `Browser__Headless=true`, `Browser__Engine=firefox` (`Browser__UserDataDir=/app/user-data/firefox`).
 
-To log in from Docker when LinkedIn asks for the e-mail code, run the Worker with `stdin_open: true`, `tty: true`, `LinkedIn__VerificationCodeFromConsole=true` (and, recommended, `Browser__Engine=firefox` with `Browser__UserDataDir=/app/user-data/firefox`), then `docker attach linkedinbot-worker` and type only the code (detach with Ctrl+P, Ctrl+Q — Ctrl+C stops the bot). If the login fails the Worker pauses instead of exiting, so `restart: unless-stopped` does not loop into new logins; resume with `docker compose restart worker`.
+The compose Worker already runs with `stdin_open: true`, `tty: true` and `LinkedIn__VerificationCodeFromConsole=true` (the browser and code settings can be changed in `.env`, see `.env.example`). When LinkedIn asks for the e-mail code, run `docker attach linkedinbot-worker` and type only the code (detach with Ctrl+P, Ctrl+Q — Ctrl+C stops the bot). If the login fails the Worker pauses instead of exiting, so `restart: unless-stopped` does not loop into new logins; resume with `docker compose restart worker`. Login screenshots go to `./docker-debug`; `.env`, `docker-compose.override.yml` and `docker-debug/` are gitignored.
 
 ## SaaS (LinkedinBot.Api) — additive layer
 
