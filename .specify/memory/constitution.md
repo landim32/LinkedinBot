@@ -1,34 +1,28 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 2.0.0 → 3.0.0
-Bump rationale: MAJOR. Remove o princípio de multi-tenant (o projeto não tem tenants) e redefine o
-tratamento de erros da API. Ambas as mudanças são incompatíveis com a 2.0.0.
+Version change: 3.0.0 → 3.0.1
+Bump rationale: PATCH. Completa a tabela de Variáveis de Ambiente com as variáveis que o Worker usa no
+Docker; nenhum princípio muda (item 4 da revisão da PR #41).
 
 Modified principles / sections:
-  - Multi-Tenant → Isolamento de Dados por Usuário (base única do SaaS, isolamento por `user_id`,
-    usuário sempre da claim `sub`; leitura entre usuários só no dispatcher do CloudWorker)
-  - Tratamento de Erros → exceções de negócio (`AppException`) mapeadas para status HTTP com
-    `{ "message" }`; erro inesperado vira 500 com mensagem genérica, sem `ex.Message`
-  - Autenticação e Segurança → `Jwt:Secret` único (padrão `dotnet-auth`), sem claim `tenant_id`
-  - Variáveis de Ambiente → `SaasDatabase__ConnectionString` e `Jwt__Secret` no lugar de `Tenants__*`
-  - Skills Obrigatórias, Responsabilidades dos Agentes e Checklist → sem `dotnet-multi-tenant`
-  - Nota de Migração → itens 2, 3 e 5 reescritos
+  - Variáveis de Ambiente → acrescentadas `Browser__Channel`, `Browser__Engine`,
+    `Browser__UserDataDir`, `LinkedIn__VerificationCodeFromConsole` e `JobSearch__InteractivePrompt`
 
 Added sections: nenhuma
-Removed sections: Multi-Tenant (substituída por Isolamento de Dados por Usuário)
+Removed sections: nenhuma
 
 Templates requiring updates:
-  ✅ .specify/templates/plan-template.md — gates de Skills e Isolamento/Erros atualizados
-  ✅ .specify/templates/tasks-template.md — revisado, sem mudança necessária
-  ✅ .specify/templates/spec-template.md — revisado, sem mudança necessária
-  ⚠ CLAUDE.md — seções Architecture/Conventions/Versioning ainda descrevem a 1.0.0
-  ⚠ README.md — não menciona a camada SaaS
+  ⚠ .specify/templates/plan-template.md — o Constitution Check ainda cita a v3.0.0 (só o número)
+  ✅ .specify/templates/spec-template.md — sem mudança necessária
+  ✅ .specify/templates/tasks-template.md — sem mudança necessária
+  ✅ CLAUDE.md e README.md — seção Docker já descreve as variáveis
 
-Follow-up TODOs:
+Follow-up TODOs (vindos da 3.0.0, não revisados nesta emenda):
+  - CLAUDE.md (Architecture/Conventions/Versioning) e README.md (camada SaaS), apontados como
+    desatualizados na 3.0.0.
   - TODO(deploy): destino de produção não definido.
   - Nota de Migração: itens de não conformidade nos PRs #28–#36.
-  - TODO(tenant) resolvido: o projeto não usa tenants.
 -->
 
 # LinkedinBot Constitution
@@ -333,6 +327,11 @@ a skill `dotnet-multi-tenant`, banco por tenant, `X-Tenant-Id` nem claim `tenant
 | `DataConnection__Provider` / `DataConnection__ConnectionString` | Não (bot local) | Persistência do histórico do bot local |
 | `OpenAI__ApiKey` / `OpenAI__Endpoint` / `OpenAI__Model` | Sim | Provedor de IA (OpenAI ou compatível) |
 | `Browser__Headless` | Sim no Worker/CloudWorker | `true` em hosts sem tela |
+| `Browser__Channel` | Não | Canal do Chromium; ignorado com Firefox |
+| `Browser__Engine` | Não | `chromium` (padrão) ou `firefox` (Worker no Docker) |
+| `Browser__UserDataDir` | Não | Pasta do perfil do navegador; uma por engine |
+| `LinkedIn__VerificationCodeFromConsole` | Não | Pede no terminal o código enviado por e-mail (`true` no Worker no Docker) |
+| `JobSearch__InteractivePrompt` | Não | `false` no Worker (não pausa em formulário desconhecido) |
 
 ### Tratamento de Erros
 
@@ -414,4 +413,4 @@ O bot local (Console/Worker, PR #26) já está em conformidade. A camada SaaS em
   princípios; desvios precisam de justificativa explícita na tabela Complexity Tracking do `plan.md`.
   Desvio não documentado é defeito bloqueante.
 
-**Version**: 3.0.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-09
+**Version**: 3.0.1 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-16
