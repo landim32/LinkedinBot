@@ -113,7 +113,7 @@ public class LinkedInBotWorker : BackgroundService
                                 Reason = compatibility.Reasoning
                             };
                             sessionResults.Add(result);
-                            _logger.LogInformation("Skipped (incompatible): {Reason}", compatibility.Reasoning);
+                            _logger.LogInformation("Skipped (incompatible). The AI reasoning is in the job history.");
 
                             await historyService.SaveJobResultAsync(
                                 ToHistoryEntry(job, result, compatibility));

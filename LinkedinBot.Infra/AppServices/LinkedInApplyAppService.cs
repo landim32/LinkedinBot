@@ -377,13 +377,14 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     var digitsOnly = new string(answer.Where(char.IsDigit).ToArray());
                     if (string.IsNullOrEmpty(digitsOnly))
                         digitsOnly = "0";
-                    _logger.LogInformation("Sanitized numeric answer: '{Original}' → '{Sanitized}'", answer, digitsOnly);
+                    _logger.LogInformation("Kept only the digits of the answer for '{Question}'", questionText);
                     answer = digitsOnly;
                 }
 
                 await input.FillAsync(answer);
 
-                _logger.LogInformation("Filled input '{Question}' with '{Answer}' (type={Type})", questionText, answer, inputType);
+                // The answer is not logged: it comes from the resume (constitution, Princípio V).
+                _logger.LogInformation("Filled input '{Question}' (type={Type})", questionText, inputType);
             }
             catch (Exception ex)
             {
@@ -493,8 +494,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 var bestMatchText = FindBestMatch(answer, validTexts);
                 var bestMatchValue = validPairs.First(p => p.Text == bestMatchText).Value;
 
-                _logger.LogInformation("Q: {Question} → A: {Answer} (matched: '{Match}', value: '{Value}')",
-                    questionText, answer, bestMatchText, bestMatchValue);
+                // Only the position of the chosen option: the choice comes from the resume (constitution, Princípio V).
+                _logger.LogInformation("Answered select '{Question}' with option {Option} of {Count}",
+                    questionText, validTexts.IndexOf(bestMatchText) + 1, validTexts.Count);
 
                 await select.SelectOptionAsync(new SelectOptionValue { Value = bestMatchValue });
                 await Task.Delay(500);
@@ -590,9 +592,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     continue;
 
                 if (await SelectRadioAsync(fieldset, radios.Nth(index)))
-                    _logger.LogInformation("Selected radio '{Answer}' for '{Question}'", bestMatch, questionText);
+                    _logger.LogInformation("Selected radio option {Option} of {Count} for '{Question}'", index + 1, labelTexts.Count, questionText);
                 else
-                    _logger.LogWarning("Could not select radio '{Answer}' for '{Question}'", bestMatch, questionText);
+                    _logger.LogWarning("Could not select radio option {Option} of {Count} for '{Question}'", index + 1, labelTexts.Count, questionText);
             }
             catch (Exception ex)
             {
