@@ -97,7 +97,8 @@ public class ChatGptAppService : IChatGptService
         }
         catch (JsonException ex)
         {
-            _logger.LogWarning(ex, "Failed to parse compatibility response: {Response}", responseText);
+            // The response is not logged: it is derived from the resume (constitution, Princípio V).
+            _logger.LogWarning(ex, "Failed to parse compatibility response ({Length} chars)", responseText.Length);
             return new CompatibilityResult
             {
                 IsCompatible = false,
@@ -108,7 +109,9 @@ public class ChatGptAppService : IChatGptService
 
     public async Task<string> AnswerFormQuestionAsync(string question, List<string>? options = null)
     {
-        _logger.LogDebug("Answering form question: {Question}", question);
+        // Neither the question nor the answer is logged here: on a retry the question carries the rejected value,
+        // and the answer comes from the resume (constitution, Princípio V). The caller logs the field label.
+        _logger.LogDebug("Answering a form question ({Options} option(s))", options?.Count ?? 0);
 
         var optionsText = options is { Count: > 0 }
             ? $"\n\nAvailable options (pick the best one exactly as written):\n- {string.Join("\n- ", options)}"
@@ -149,7 +152,6 @@ public class ChatGptAppService : IChatGptService
         var completion = await _client.CompleteChatAsync(messages);
         var answer = completion.Value.Content[0].Text.Trim();
 
-        _logger.LogInformation("Q: {Question} → A: {Answer}", question, answer);
         return answer;
     }
 

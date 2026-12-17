@@ -6,7 +6,8 @@ services:
     environment:
       POSTGRES_DB: linkedinbot
       POSTGRES_USER: linkedinbot
-      POSTGRES_PASSWORD: linkedinbot
+      # Required, from .env (never in Git): docker compose refuses to start without it.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     ports:
@@ -24,6 +25,9 @@ services:
         PROJECT: LinkedinBot.Worker
     container_name: linkedinbot-worker
     restart: unless-stopped
+    # Lets "docker attach linkedinbot-worker" type LinkedIn's e-mail verification code
+    stdin_open: true
+    tty: true
     depends_on:
       postgres:
         condition: service_healthy
@@ -32,12 +36,18 @@ services:
       - ./LinkedinBot.Worker/resume.md:/app/resume.md:ro
       - worker-userdata:/app/user-data
       - worker-logs:/app/logs
+      # Login screenshots (they show the e-mail; folder is gitignored)
+      - ./docker-debug:/app/debug
     environment:
-      - Browser__Headless=true
-      - Browser__Channel=chromium
-      - DataConnection__Provider=postgres
-      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
-      - JobSearch__InteractivePrompt=false
+      Browser__Headless: "true"
+      Browser__Channel: chromium
+      # Firefox: LinkedIn refused the verification code from headless Chromium. One profile folder per engine.
+      Browser__Engine: ${BROWSER_ENGINE:-firefox}
+      Browser__UserDataDir: ${BROWSER_USER_DATA_DIR:-/app/user-data/firefox}
+      LinkedIn__VerificationCodeFromConsole: ${LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE:-true}
+      DataConnection__Provider: postgres
+      DataConnection__ConnectionString: Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
+      JobSearch__InteractivePrompt: "false"
 
   api:
     build:
@@ -70,9 +80,9 @@ services:
       # Required outside Development: PFX with private key, e.g. created with openssl (see README).
       - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
       - DataProtection__CertificatePassword=${DATA_PROTECTION_CERTIFICATE_PASSWORD:-}
-      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
       - DataConnection__Provider=postgres
-      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
 
   # Console service (for local development with interactive prompt)
   linkedinbot:
@@ -94,6 +104,9 @@ services:
     environment:
       - Browser__Headless=true
       - Browser__Channel=chromium
+      # Firefox, like the Worker: LinkedIn refused the verification code from headless Chromium.
+      - Browser__Engine=firefox
+      - Browser__UserDataDir=/app/user-data/firefox
 
 volumes:
   postgres-data:

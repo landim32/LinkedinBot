@@ -130,7 +130,7 @@ try
                         };
                         cycleResults.Add(result);
                         sessionResults.Add(result);
-                        Log.Information("Skipped (incompatible): {Reason}", compatibility.Reasoning);
+                        Log.Information("Skipped (incompatible). The AI reasoning is in the job history.");
 
                         await historyService.SaveJobResultAsync(ToHistoryEntry(job, result, compatibility));
                         await searchService.DismissJobAsync(page, job.JobUrl);

@@ -6,6 +6,12 @@ public class LinkedInSettings
 
     public string Email { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
+    /// <summary>
+    /// When LinkedIn asks for an e-mail verification code, ask for it on the console (stdin), e.g. in
+    /// "docker attach". Default false: wait for the verification in the browser window (original behaviour).
+    /// </summary>
+    public bool VerificationCodeFromConsole { get; set; } = false;
+    public int VerificationCodeTimeoutMinutes { get; set; } = 15;
 }
 
 public class OpenAISettings
@@ -43,8 +49,12 @@ public class BrowserSettings
     public string Locale { get; set; } = "pt-BR";
     public bool Headless { get; set; } = false;
     public int SlowMo { get; set; } = 500;
-    public string UserDataDir { get; set; } = "./user-data";
+    /// <summary>Browser profile folder. Chromium and Firefox profiles are not compatible: one folder per engine.</summary>
+    public string UserDataDir { get; set; } = "./user-data/firefox";
     public string Channel { get; set; } = "chrome";
+    /// <summary>Browser engine: "firefox" (default) or "chromium" (uses Channel). LinkedIn refused the e-mail
+    /// verification code from headless Chromium.</summary>
+    public string Engine { get; set; } = "firefox";
 }
 
 public class DataConnectionSettings

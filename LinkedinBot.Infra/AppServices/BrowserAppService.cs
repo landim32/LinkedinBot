@@ -28,25 +28,45 @@ public class BrowserAppService : IBrowserAppService
         var userDataPath = Path.GetFullPath(_settings.UserDataDir);
         Directory.CreateDirectory(userDataPath);
 
-        _context = await _playwright.Chromium.LaunchPersistentContextAsync(
-            userDataPath,
-            new BrowserTypeLaunchPersistentContextOptions
-            {
-                Channel = _settings.Channel,
-                Headless = _settings.Headless,
-                Locale = _settings.Locale,
-                TimezoneId = "America/Sao_Paulo",
-                SlowMo = _settings.SlowMo,
-                Args = new[]
-                {
-                    "--disable-blink-features=AutomationControlled",
-                    "--no-sandbox"
-                },
-                ViewportSize = new ViewportSize { Width = 1920, Height = 1080 },
-                UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            });
+        var isFirefox = string.Equals(_settings.Engine, "firefox", StringComparison.OrdinalIgnoreCase);
 
-        _logger.LogInformation("Browser initialized with locale {Locale} at {Path}", _settings.Locale, userDataPath);
+        _context = isFirefox
+            ? await _playwright.Firefox.LaunchPersistentContextAsync(
+                userDataPath,
+                new BrowserTypeLaunchPersistentContextOptions
+                {
+                    Headless = _settings.Headless,
+                    Locale = _settings.Locale,
+                    TimezoneId = "America/Sao_Paulo",
+                    SlowMo = _settings.SlowMo,
+                    ViewportSize = new ViewportSize { Width = 1920, Height = 1080 }
+                    // No custom UserAgent: Firefox reports its real, consistent identity.
+                })
+            : await _playwright.Chromium.LaunchPersistentContextAsync(
+                userDataPath,
+                new BrowserTypeLaunchPersistentContextOptions
+                {
+                    Channel = _settings.Channel,
+                    Headless = _settings.Headless,
+                    Locale = _settings.Locale,
+                    TimezoneId = "America/Sao_Paulo",
+                    SlowMo = _settings.SlowMo,
+                    Args = new[]
+                    {
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox"
+                    },
+                    ViewportSize = new ViewportSize { Width = 1920, Height = 1080 },
+                    UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                });
+
+        // Firefox under Playwright reports navigator.webdriver = true (Chromium hides it with the flag above).
+        if (isFirefox)
+            await _context.AddInitScriptAsync(
+                "Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });");
+
+        _logger.LogInformation("Browser {Engine} initialized with locale {Locale} at {Path}",
+            isFirefox ? "firefox" : "chromium", _settings.Locale, userDataPath);
     }
 
     public async Task<IPage> GetPageAsync()
@@ -65,7 +85,15 @@ public class BrowserAppService : IBrowserAppService
         if (_context is not null)
         {
             _logger.LogInformation("Closing browser...");
-            await _context.CloseAsync();
+            try
+            {
+                await _context.CloseAsync();
+            }
+            catch (PlaywrightException ex)
+            {
+                // On shutdown (e.g. Ctrl+C / docker stop) the browser may already be gone.
+                _logger.LogDebug("Browser was already closed: {Message}", ex.Message);
+            }
             _context = null;
         }
 

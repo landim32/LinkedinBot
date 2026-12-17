@@ -2,6 +2,23 @@ namespace LinkedinBot.Infra.Constants;
 
 public static class Selectors
 {
+    // Login page. The new LinkedIn login (2026) uses generated ids (e.g. "_R_e3pp...") and renders the
+    // form twice (one hidden copy), so match by the standard autocomplete attribute and keep only visible
+    // elements; the legacy ids stay as a fallback. The sign-in button is no longer type='submit'.
+    public const string LoginEmailInput =
+        "input#username:visible, input[autocomplete~='username']:visible, input[type='email']:visible, input[name='session_key']:visible";
+    public const string LoginEmailLabel = "E-mail ou telefone";
+    public const string LoginPasswordInput = "input#password:visible, input[autocomplete='current-password']:visible";
+    public const string LoginSubmitButton = "button[type='submit']:visible";
+    public const string LoginSubmitButtonText = "Entrar";
+
+    // E-mail verification page ("Enviamos um código para seu e-mail")
+    public const string VerificationPagePattern =
+        "Enviamos um código|código de verificação|Insira o código";
+    public const string VerificationCodeInput =
+        "input[autocomplete='one-time-code']:visible, input[name='pin']:visible, input[inputmode='numeric']:visible, " +
+        "input[type='text']:visible, input[type='number']:visible, input[type='tel']:visible, input:not([type]):visible";
+
     // Job search results (new LinkedIn UI at /jobs/search-results/, hashed CSS classes,
     // so selectors rely on componentkey / aria-label / data-testid attributes)
     public const string JobCardContainer = "div[role='button'][componentkey^='job-card-component-ref-']";
@@ -28,6 +45,24 @@ public static class Selectors
     public const string FormFieldset = "fieldset";
     public const string FormLabel = "label";
     public const string FormError = ".artdeco-inline-feedback--error";
+    // New Easy Apply layout: plain-text error messages (no CSS class to rely on)
+    public const string FormErrorTextPattern =
+        "^(Este campo é obrigatório|Valor inválido|Insira um valor válido|Insira uma resposta válida|Digite um número|Insira um número|Selecione uma opção|Faça uma seleção)";
+    // Field flagged as invalid: legacy layout sets aria-invalid; the new one points to the error text via aria-describedby
+    public const string FieldInvalidAttribute = "aria-invalid";
+    public const string FieldDescribedByAttribute = "aria-describedby";
+    // Radio groups: legacy <fieldset> and the new role='radiogroup'
+    public const string FormRadioGroup = "fieldset, [role='radiogroup']";
+    public const string FormRadioInput = "input[type='radio']";
+    public const string FormRadioChecked = "input[type='radio']:checked";
+    // Legacy layout: question inside the fieldset (new layout: a <p> before it)
+    public const string FormRadioLegacyQuestion = "legend, span.fb-dash-form-element__label";
+    // <label for="{id}"> of an input (new layout: an empty label drawn as the radio circle)
+    public const string LabelForFormat = "label[for='{0}']";
+
+    // Generic
+    public const string VisibleInput = "input:visible";
+    public const string PageBody = "body";
 
     // Job dismiss (X button on the job card / old detail panel)
     public const string JobDismissButton = "button[aria-label^='Fechar vaga de'], button[aria-label='Dispensar']";

@@ -15,6 +15,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     private readonly int _maxFormSteps;
     private readonly string _resumePdfPath;
     private bool _resumeUploaded;
+    private readonly HashSet<string> _retriedQuestions = new(StringComparer.Ordinal);
     private string? _diagDir;
     private int _diagSeq;
 
@@ -36,6 +37,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     {
         StartDiagnostics(job);
         _resumeUploaded = false;
+        _retriedQuestions.Clear();
 
         try
         {
@@ -89,30 +91,27 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                         return true;
 
                     case FormAction.Review:
-                        _logger.LogInformation("Clicking Review...");
-                        await ClickButtonByTextAsync(modal, Selectors.ReviewButtonTexts);
-                        await Task.Delay(1500);
-                        break;
-
                     case FormAction.Next:
-                        _logger.LogInformation("Clicking Next (step {Step})...", step + 1);
-                        var snapshotBeforeNext = await GetStepSnapshotAsync(modal);
-                        await ClickButtonByTextAsync(modal, Selectors.NextButtonText);
+                        var buttonTexts = action == FormAction.Review ? Selectors.ReviewButtonTexts : [Selectors.NextButtonText];
+                        _logger.LogInformation("Clicking {Action} (step {Step})...", action, step + 1);
+                        var snapshotBefore = await GetStepSnapshotAsync(modal);
+                        await ClickButtonByTextAsync(modal, buttonTexts);
                         await Task.Delay(1500);
 
-                        if (await HasValidationErrorsAsync(modal) || await IsStuckOnSameStepAsync(modal, snapshotBeforeNext))
+                        if (await HasValidationErrorsAsync(modal) || await IsStuckOnSameStepAsync(modal, snapshotBefore))
                         {
                             _logger.LogWarning("Validation errors found at step {Step}. Attempting to fix...", step + 1);
                             await Task.Delay(1000);
                             await SaveDiagnosticAsync(page, $"step{step + 1}-validation");
                             await FillCurrentStepAsync(page, modal);
-                            await ClickButtonByTextAsync(modal, Selectors.NextButtonText);
+                            await ClickButtonByTextAsync(modal, buttonTexts);
                             await Task.Delay(1500);
 
-                            if (await HasValidationErrorsAsync(modal) || await IsStuckOnSameStepAsync(modal, snapshotBeforeNext))
+                            if (await HasValidationErrorsAsync(modal) || await IsStuckOnSameStepAsync(modal, snapshotBefore))
                             {
                                 await SaveDiagnosticAsync(page, $"step{step + 1}-stuck");
-                                _logger.LogError("Could not resolve validation errors. Aborting application.");
+                                _logger.LogError("Could not resolve validation errors ({Errors}). Aborting application.",
+                                    string.Join("; ", await GetValidationErrorsAsync(modal)));
                                 await DismissModalAsync(page, modal);
                                 return false;
                             }
@@ -343,15 +342,28 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     continue;
 
                 var currentValue = await input.InputValueAsync();
-                if (!string.IsNullOrWhiteSpace(currentValue))
-                    continue;
-
                 var questionText = await GetLabelForInputAsync(modal, input);
                 if (string.IsNullOrWhiteSpace(questionText))
                     continue;
 
+                var rejected = false;
+                if (!string.IsNullOrWhiteSpace(currentValue))
+                {
+                    // Re-answer only a value the form flagged as invalid, and only once per question.
+                    if (!await IsFieldInvalidAsync(input) || !_retriedQuestions.Add(questionText))
+                        continue;
+                    rejected = true;
+                    // The value is not logged: it may come from the resume (constitution, Princípio V).
+                    _logger.LogWarning("Field '{Question}' was rejected by the form. Asking again.", questionText);
+                }
+
                 var inputType = await input.GetAttributeAsync("type") ?? "text";
-                var answer = await _chatGptService.AnswerFormQuestionAsync(questionText);
+                var prompt = rejected
+                    ? $"{questionText}\n(The form rejected the previous answer \"{currentValue}\" as invalid. " +
+                      "Reply in exactly the format the question asks for. If the resume does not state it exactly, " +
+                      "give your best estimate based on the information in the resume.)"
+                    : questionText;
+                var answer = await _chatGptService.AnswerFormQuestionAsync(prompt);
 
                 // Sanitize: numeric/phone fields must contain only digits
                 var isNumericField = inputType is "number" or "tel";
@@ -365,13 +377,14 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     var digitsOnly = new string(answer.Where(char.IsDigit).ToArray());
                     if (string.IsNullOrEmpty(digitsOnly))
                         digitsOnly = "0";
-                    _logger.LogInformation("Sanitized numeric answer: '{Original}' → '{Sanitized}'", answer, digitsOnly);
+                    _logger.LogInformation("Kept only the digits of the answer for '{Question}'", questionText);
                     answer = digitsOnly;
                 }
 
                 await input.FillAsync(answer);
 
-                _logger.LogInformation("Filled input '{Question}' with '{Answer}' (type={Type})", questionText, answer, inputType);
+                // The answer is not logged: it comes from the resume (constitution, Princípio V).
+                _logger.LogInformation("Filled input '{Question}' (type={Type})", questionText, inputType);
             }
             catch (Exception ex)
             {
@@ -437,10 +450,11 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                 // Check if already has a valid selection (not the placeholder)
                 var currentValue = await select.InputValueAsync();
-                _logger.LogInformation("Select {Index} current value attribute: '{Value}'", i, currentValue?.Trim());
+                // The current value is not logged: LinkedIn pre-fills selects with personal data such as the e-mail
+                // (constitution, Princípio V).
                 if (!string.IsNullOrWhiteSpace(currentValue) && !IsPlaceholderOption(currentValue))
                 {
-                    _logger.LogInformation("Select already has valid value: '{Value}', skipping", currentValue.Trim());
+                    _logger.LogInformation("Select {Index} already has a value, skipping", i);
                     continue;
                 }
 
@@ -457,8 +471,8 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     optionPairs.Add((val, txt));
                 }
 
-                _logger.LogInformation("Select options found: [{Options}]",
-                    string.Join(", ", optionPairs.Select(p => $"{p.Text} (value={p.Value})")));
+                // Only the count: the option texts plus the chosen position would reveal the answer (Princípio V).
+                _logger.LogInformation("Select {Index}: {Count} option(s) found", i, optionPairs.Count);
 
                 var validPairs = optionPairs
                     .Where(p => !string.IsNullOrWhiteSpace(p.Text) && !IsPlaceholderOption(p.Text))
@@ -481,8 +495,9 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 var bestMatchText = FindBestMatch(answer, validTexts);
                 var bestMatchValue = validPairs.First(p => p.Text == bestMatchText).Value;
 
-                _logger.LogInformation("Q: {Question} → A: {Answer} (matched: '{Match}', value: '{Value}')",
-                    questionText, answer, bestMatchText, bestMatchValue);
+                // Only the position of the chosen option: the choice comes from the resume (constitution, Princípio V).
+                _logger.LogInformation("Answered select '{Question}' with option {Option} of {Count}",
+                    questionText, validTexts.IndexOf(bestMatchText) + 1, validTexts.Count);
 
                 await select.SelectOptionAsync(new SelectOptionValue { Value = bestMatchValue });
                 await Task.Delay(500);
@@ -511,7 +526,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
     private async Task FillRadioGroupsAsync(ILocator modal)
     {
-        var fieldsets = modal.Locator(Selectors.FormFieldset);
+        var fieldsets = modal.Locator(Selectors.FormRadioGroup);
         var count = await fieldsets.CountAsync();
 
         for (var i = 0; i < count; i++)
@@ -523,37 +538,64 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 if (!await fieldset.IsVisibleAsync())
                     continue;
 
-                var radios = fieldset.Locator("input[type='radio']");
+                var radios = fieldset.Locator(Selectors.FormRadioInput);
                 if (await radios.CountAsync() == 0)
                     continue;
 
-                var checkedRadio = fieldset.Locator("input[type='radio']:checked");
-                if (await checkedRadio.CountAsync() > 0)
+                if (await fieldset.Locator(Selectors.FormRadioChecked).CountAsync() > 0)
                     continue;
 
-                var legend = fieldset.Locator("legend, span.fb-dash-form-element__label");
-                var questionText = await legend.CountAsync() > 0
-                    ? await legend.First.InnerTextAsync()
-                    : "";
+                // Legacy layout: question in <legend>, option text in <label>.
+                // New layout (2026): question in a <p> before the fieldset (and in each radio's aria-label),
+                // empty <label>s, option text in a <p> next to each radio.
+                var groupJson = await fieldset.EvaluateAsync<string>(@"(fs, sel) => {
+                    const text = el => (el?.innerText ?? '').trim();
+                    let question = text(fs.querySelector(sel.legacyQuestion));
+                    if (!question) {
+                        let prev = fs.previousElementSibling;
+                        while (prev && !text(prev)) prev = prev.previousElementSibling;
+                        question = text(prev);
+                    }
+                    const radios = [...fs.querySelectorAll(sel.radio)];
+                    if (!question && radios.length) question = (radios[0].getAttribute('aria-label') ?? '').trim();
+                    const options = radios.map(r => {
+                        const label = r.id ? fs.querySelector(sel.labelFor.replace('{0}', CSS.escape(r.id))) : null;
+                        let t = text(label);
+                        // Walk up until the container holds the option text (but not the other options).
+                        let el = r.parentElement;
+                        while (!t && el && el !== fs) {
+                            if (el.querySelectorAll(sel.radio).length > 1) break;
+                            t = text(el);
+                            el = el.parentElement;
+                        }
+                        return t;
+                    });
+                    return JSON.stringify({ question, options });
+                }", new { radio = Selectors.FormRadioInput, legacyQuestion = Selectors.FormRadioLegacyQuestion, labelFor = Selectors.LabelForFormat });
+                // Returned as JSON: Playwright cannot bind the result to a private nested type.
+                var group = System.Text.Json.JsonSerializer.Deserialize<RadioGroupInfo>(groupJson,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new RadioGroupInfo();
 
-                if (string.IsNullOrWhiteSpace(questionText))
+                var questionText = group.Question?.Trim().TrimEnd('*').Trim() ?? "";
+                var labelTexts = group.Options ?? new List<string>();
+
+                if (string.IsNullOrWhiteSpace(questionText) || labelTexts.Count == 0 || labelTexts.Any(string.IsNullOrWhiteSpace))
+                {
+                    _logger.LogWarning("Radio group {Index}: could not read the question or options (question='{Question}', options={Count})",
+                        i, questionText, labelTexts.Count);
                     continue;
-
-                var labels = fieldset.Locator("label");
-                var labelTexts = (await labels.AllInnerTextsAsync()).ToList();
-
-                if (labelTexts.Count == 0)
-                    continue;
+                }
 
                 var answer = await _chatGptService.AnswerFormQuestionAsync(questionText, labelTexts);
                 var bestMatch = FindBestMatch(answer, labelTexts);
+                var index = labelTexts.IndexOf(bestMatch);
+                if (index < 0)
+                    continue;
 
-                var targetLabel = fieldset.Locator($"label:has-text('{EscapeForSelector(bestMatch)}')");
-                if (await targetLabel.CountAsync() > 0)
-                {
-                    await targetLabel.First.ClickAsync();
-                    _logger.LogInformation("Selected radio '{Answer}' for '{Question}'", bestMatch, questionText);
-                }
+                if (await SelectRadioAsync(fieldset, radios.Nth(index)))
+                    _logger.LogInformation("Selected radio option {Option} of {Count} for '{Question}'", index + 1, labelTexts.Count, questionText);
+                else
+                    _logger.LogWarning("Could not select radio option {Option} of {Count} for '{Question}'", index + 1, labelTexts.Count, questionText);
             }
             catch (Exception ex)
             {
@@ -562,6 +604,32 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
     }
 
+    private static async Task<bool> SelectRadioAsync(ILocator fieldset, ILocator radio)
+    {
+        // New layout: the real <input> is visually hidden (outside the viewport) and the visible circle is its
+        // (empty) <label for=...>. Click the label; if that does not check it, click the input from the page.
+        var id = await radio.GetAttributeAsync("id");
+        if (!string.IsNullOrEmpty(id))
+        {
+            var label = fieldset.Locator(string.Format(Selectors.LabelForFormat, id));
+            if (await label.CountAsync() > 0)
+            {
+                try { await label.First.ClickAsync(new LocatorClickOptions { Timeout = 5000 }); }
+                catch (Exception ex) when (ex is PlaywrightException or TimeoutException) { }
+                if (await radio.IsCheckedAsync())
+                    return true;
+            }
+        }
+
+        await radio.EvaluateAsync("el => el.click()");
+        return await radio.IsCheckedAsync();
+    }
+
+    private sealed class RadioGroupInfo
+    {
+        public string? Question { get; set; }
+        public List<string>? Options { get; set; }
+    }
 
     private async Task<FormAction> GetNextActionAsync(ILocator modal)
     {
@@ -694,14 +762,35 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     private async Task<bool> HasValidationErrorsAsync(ILocator modal)
     {
         await Task.Delay(500);
-        var errors = modal.Locator(Selectors.FormError);
-        var count = await errors.CountAsync();
-        if (count > 0)
-        {
-            var errorTexts = await errors.AllInnerTextsAsync();
+        var errorTexts = await GetValidationErrorsAsync(modal);
+        if (errorTexts.Count > 0)
             _logger.LogWarning("Validation errors: {Errors}", string.Join("; ", errorTexts));
-        }
-        return count > 0;
+        return errorTexts.Count > 0;
+    }
+
+    private static async Task<List<string>> GetValidationErrorsAsync(ILocator modal)
+    {
+        // Legacy layout uses a CSS class; the new one shows plain <p> messages ("Este campo é obrigatório").
+        var errors = modal.Locator(Selectors.FormError)
+            .Or(modal.GetByText(new System.Text.RegularExpressions.Regex(Selectors.FormErrorTextPattern)));
+        var texts = await errors.AllInnerTextsAsync();
+        return texts.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToList();
+    }
+
+    private static async Task<bool> IsFieldInvalidAsync(ILocator input)
+    {
+        // New layout: the error is in the field's helper text (aria-describedby); legacy: aria-invalid.
+        return await input.EvaluateAsync<bool>(@"(el, sel) => {
+            if (el.getAttribute(sel.invalidAttribute) === 'true') return true;
+            const re = new RegExp(sel.pattern);
+            return (el.getAttribute(sel.describedByAttribute) ?? '').split(/\s+/).filter(Boolean)
+                .some(id => re.test((document.getElementById(id)?.innerText ?? '').trim()));
+        }", new
+        {
+            pattern = Selectors.FormErrorTextPattern,
+            invalidAttribute = Selectors.FieldInvalidAttribute,
+            describedByAttribute = Selectors.FieldDescribedByAttribute
+        });
     }
 
     private async Task DismissSafetyReminderAsync(IPage page)

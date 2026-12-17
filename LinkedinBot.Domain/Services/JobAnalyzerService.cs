@@ -24,16 +24,17 @@ public class JobAnalyzerService : IJobAnalyzerService
 
         var shouldApply = result.IsCompatible && result.ConfidenceScore >= CompatibilityThreshold;
 
+        // The AI reasoning and the matching skills describe the resume: they go to the job history, not to the
+        // log (constitution, Princípio V).
         _logger.LogInformation(
-            "Job: {Title} | Compatible: {Compatible} | Score: {Score:P0} | Apply: {ShouldApply} | Reason: {Reasoning}",
+            "Job: {Title} | Compatible: {Compatible} | Score: {Score:P0} | Apply: {ShouldApply}",
             job.Title,
             result.IsCompatible,
             result.ConfidenceScore,
-            shouldApply,
-            result.Reasoning);
+            shouldApply);
 
         if (result.KeyMatchingSkills.Count > 0)
-            _logger.LogDebug("Matching skills: {Skills}", string.Join(", ", result.KeyMatchingSkills));
+            _logger.LogDebug("Matching skills: {Count}", result.KeyMatchingSkills.Count);
 
         if (result.MissingRequirements.Count > 0)
             _logger.LogDebug("Missing requirements: {Missing}", string.Join(", ", result.MissingRequirements));

@@ -42,7 +42,12 @@ public class LinkedInBotWorker : BackgroundService
         using (var authScope = _serviceProvider.CreateScope())
         {
             var authService = authScope.ServiceProvider.GetRequiredService<ILinkedInAuthAppService>();
-            await authService.EnsureLoggedInAsync(page);
+            if (!await TryLoginAsync(authService, page))
+            {
+                await PauseAfterLoginFailureAsync(stoppingToken);
+                await browserService.DisposeAsync();
+                return;
+            }
         }
 
         var sessionResults = new List<ApplicationResult>();
@@ -66,8 +71,11 @@ public class LinkedInBotWorker : BackgroundService
                 var analyzerService = provider.GetRequiredService<IJobAnalyzerService>();
                 var historyService = provider.GetRequiredService<IJobHistoryAppService>();
 
-                if (cycleNumber > 1)
-                    await authService.EnsureLoggedInAsync(page);
+                if (cycleNumber > 1 && !await TryLoginAsync(authService, page))
+                {
+                    await PauseAfterLoginFailureAsync(stoppingToken);
+                    break;
+                }
 
                 var allJobs = await searchService.CollectJobsAsync(page);
                 _logger.LogInformation("Found {Count} jobs matching search criteria.", allJobs.Count);
@@ -105,7 +113,7 @@ public class LinkedInBotWorker : BackgroundService
                                 Reason = compatibility.Reasoning
                             };
                             sessionResults.Add(result);
-                            _logger.LogInformation("Skipped (incompatible): {Reason}", compatibility.Reasoning);
+                            _logger.LogInformation("Skipped (incompatible). The AI reasoning is in the job history.");
 
                             await historyService.SaveJobResultAsync(
                                 ToHistoryEntry(job, result, compatibility));
@@ -256,5 +264,33 @@ public class LinkedInBotWorker : BackgroundService
             AnalyzedAt = DateTime.UtcNow,
             AppliedAt = result.AppliedAt
         };
+    }
+
+    private async Task<bool> TryLoginAsync(ILinkedInAuthAppService authService, IPage page)
+    {
+        try
+        {
+            await authService.EnsureLoggedInAsync(page);
+            return true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "LinkedIn login failed.");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Stays alive without retrying: exiting would make Docker restart the container, log in again and
+    /// make LinkedIn send a new code on every loop (risking a temporary account lock).
+    /// </summary>
+    private async Task PauseAfterLoginFailureAsync(CancellationToken stoppingToken)
+    {
+        _logger.LogError(
+            "Worker paused: no new login attempts until it is restarted. " +
+            "Check the screenshots in ./debug (Docker: ./docker-debug), then restart it (Docker: docker compose restart worker)");
+        try { await Task.Delay(Timeout.Infinite, stoppingToken); }
+        catch (OperationCanceledException) { }
     }
 }

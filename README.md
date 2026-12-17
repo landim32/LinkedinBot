@@ -116,9 +116,9 @@ dotnet build
 dotnet run --project LinkedinBot.Console
 ```
 
-The bot will open Chrome, log into LinkedIn, search for jobs using your configured filters, and automatically apply to positions that match your profile. The cycle repeats every `SearchIntervalMinutes` (default: 5 min).
+The bot will open Firefox, log into LinkedIn, search for jobs using your configured filters, and automatically apply to positions that match your profile. The cycle repeats every `SearchIntervalMinutes` (default: 5 min).
 
-> On the first run, Playwright may require browser installation. Run: `powershell -Command "playwright install chromium"`
+> On the first run, Playwright may require browser installation. Run: `powershell -Command "playwright install firefox"`
 
 ---
 
@@ -128,7 +128,7 @@ The bot will open Chrome, log into LinkedIn, search for jobs using your configur
 - **.NET 8.0** — Target framework with implicit usings and nullable reference types
 
 ### Browser Automation
-- **Microsoft.Playwright 1.49.0** — Browser automation with persistent Chrome context for session persistence
+- **Microsoft.Playwright 1.49.0** — Browser automation with a persistent Firefox context (Chromium optional) for session persistence
 
 ### AI Integration
 - **OpenAI SDK 2.1.0** — GPT-4o integration for job compatibility analysis and intelligent form filling
@@ -321,8 +321,9 @@ cp resume.example.md LinkedinBot.Worker/resume.md
     "Locale": "pt-BR",
     "Headless": false,
     "SlowMo": 500,
-    "UserDataDir": "./user-data",
-    "Channel": "chrome"
+    "UserDataDir": "./user-data/firefox",
+    "Channel": "chrome",
+    "Engine": "firefox"
   },
   "Resume": {
     "MarkdownPath": "./resume.md"
@@ -340,6 +341,8 @@ Write your resume in Markdown format. This is used by the AI to evaluate job com
 |---------|---------|-------------|---------|
 | **LinkedIn** | `Email` | Your LinkedIn email | — |
 | **LinkedIn** | `Password` | Your LinkedIn password | — |
+| **LinkedIn** | `VerificationCodeFromConsole` | Ask for the e-mail verification code on the console (Docker: `docker attach linkedinbot-worker`, needs `stdin_open`/`tty`) instead of waiting for the browser window | `false` |
+| **LinkedIn** | `VerificationCodeTimeoutMinutes` | How long to wait for that code | `15` |
 | **OpenAI** | `ApiKey` | OpenAI API key | — |
 | **OpenAI** | `Model` | GPT model to use | `gpt-4o` |
 | **JobSearch** | `Keywords` | Search keywords (supports boolean operators) | — |
@@ -359,8 +362,9 @@ Write your resume in Markdown format. This is used by the AI to evaluate job com
 | **Browser** | `Locale` | Browser locale | `pt-BR` |
 | **Browser** | `Headless` | Run browser without UI | `false` |
 | **Browser** | `SlowMo` | Delay between actions (ms) | `500` |
-| **Browser** | `UserDataDir` | Path to persist browser session | `./user-data` |
-| **Browser** | `Channel` | Browser channel (`chrome` for local, `chromium` for Docker) | `chrome` |
+| **Browser** | `UserDataDir` | Path to persist browser session (one folder per engine) | `./user-data/firefox` |
+| **Browser** | `Channel` | Chromium only: browser channel (`chrome` for local, `chromium` for Docker) | `chrome` |
+| **Browser** | `Engine` | Browser engine: `firefox` or `chromium` (uses `Channel`). Firefox is the default: LinkedIn refused the e-mail verification code from headless Chromium | `firefox` |
 | **Resume** | `MarkdownPath` | Path to your resume.md | `./resume.md` |
 
 ---
@@ -447,7 +451,7 @@ dotnet ef migrations add <MigrationName> \
 ### Prerequisites
 
 - [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- [Google Chrome](https://www.google.com/chrome/) (or Chromium)
+- Firefox for Playwright (installed in step 2); Google Chrome only if you set `Browser:Engine` to `chromium`
 - [OpenAI API Key](https://platform.openai.com/api-keys)
 - A LinkedIn account
 
@@ -463,7 +467,7 @@ cd LinkedinBot
 #### 2. Install Playwright browsers
 
 ```bash
-powershell -Command "playwright install chromium"
+powershell -Command "playwright install firefox"
 ```
 
 #### 3. Configure the application
@@ -503,6 +507,12 @@ cp appsettings.example.json LinkedinBot.Worker/appsettings.json
 cp resume.example.md LinkedinBot.Worker/resume.md
 ```
 
+Create the `.env` and set `POSTGRES_PASSWORD` (required, e.g. `openssl rand -hex 24`; Docker Compose does not start without it):
+
+```bash
+cp .env.example .env
+```
+
 Edit `LinkedinBot.Worker/appsettings.json` — set your LinkedIn/OpenAI credentials. The Worker defaults are already configured for Docker:
 
 ```json
@@ -512,11 +522,12 @@ Edit `LinkedinBot.Worker/appsettings.json` — set your LinkedIn/OpenAI credenti
   },
   "DataConnection": {
     "Provider": "postgres",
-    "ConnectionString": "Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot"
+    "ConnectionString": "Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=your-POSTGRES_PASSWORD"
   },
   "Browser": {
     "Headless": true,
-    "Channel": "chromium"
+    "Engine": "firefox",
+    "UserDataDir": "/app/user-data/firefox"
   }
 }
 ```
@@ -528,6 +539,42 @@ docker compose up --build
 ```
 
 This starts PostgreSQL + Worker. The Worker auto-applies database migrations on startup.
+
+#### Login verification code
+
+`docker-compose.yml` already runs the Worker with Firefox (LinkedIn refused the e-mail code from headless Chromium), with `stdin_open`/`tty` and `LinkedIn__VerificationCodeFromConsole=true`. When the log asks for the code:
+
+```bash
+docker attach linkedinbot-worker   # type only the code; detach with Ctrl+P, Ctrl+Q (Ctrl+C stops the bot)
+```
+
+Login screenshots are saved to `./docker-debug/` (gitignored: they show your e-mail). If the login fails, the Worker pauses instead of retrying; resume with `docker compose restart worker`.
+
+#### `.env` variables
+
+Only `POSTGRES_PASSWORD` is required; without the others the defaults below apply:
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `POSTGRES_PASSWORD` | — (required) | Password of the Postgres user, used by Postgres, the Worker and the API. An existing `postgres-data` volume keeps its original password (old default `linkedinbot`) |
+| `BROWSER_ENGINE` | `firefox` | `chromium` uses `Browser__Channel` instead |
+| `BROWSER_USER_DATA_DIR` | `/app/user-data/firefox` | Browser profile folder; use one per engine |
+| `LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE` | `true` | `false` waits 120 s for the verification in the browser window |
+
+#### Personal override (optional)
+
+`docker-compose.override.yml` is gitignored and should hold only your personal paths. For example, to mount your resume PDF:
+
+```yaml
+services:
+  worker:
+    volumes:
+      - ./LinkedinBot.Worker/appsettings.json:/app/appsettings.json:ro
+      - ./LinkedinBot.Worker/resume.md:/app/resume.md:ro
+      - /path/to/your/resume.pdf:/app/resume.pdf:ro
+    environment:
+      Resume__PdfPath: /app/resume.pdf
+```
 
 #### 3. Stop
 
@@ -562,9 +609,9 @@ environment:
   - JobSearch__MaxApplicationsPerRun=10
   - OpenAI__Model=gpt-4o-mini
   - DataConnection__Provider=postgres
-  - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+  - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
   - Browser__Headless=true
-  - Browser__Channel=chromium
+  - Browser__Engine=firefox
 ```
 
 ### Persistent Data (Volumes)
@@ -574,6 +621,7 @@ environment:
 | `postgres-data` | PostgreSQL database (job history) |
 | `worker-userdata` | Browser session data (login persistence) |
 | `worker-logs` | Daily rolling log files |
+| `./docker-debug` (bind mount) | Login screenshots |
 
 ---
 
@@ -710,7 +758,7 @@ dotnet test LinkedinBot.ApiTests
 ### Application Flow
 
 ```
-1. Initialize Browser (persistent Chrome context)
+1. Initialize Browser (persistent Firefox context)
         │
 2. Ensure LinkedIn Login (session persistence)
         │
@@ -742,7 +790,7 @@ dotnet test LinkedinBot.ApiTests
 | Entry point | `Program.cs` (top-level) | `LinkedInBotWorker.cs` (BackgroundService) |
 | Interactive prompt | Yes (pauses on unrecognized forms) | No (skips automatically) |
 | Default persistence | JSON file | PostgreSQL |
-| Default browser | Chrome (visible) | Chromium (headless) |
+| Default browser | Firefox (visible) | Firefox (headless) |
 | Graceful shutdown | `Ctrl+C` | SIGTERM / Docker stop |
 | DbContext scope | Single scope | Fresh scope per cycle |
 
@@ -799,7 +847,7 @@ Two workflows automate versioning and releases:
 
 **Solution:**
 ```bash
-powershell -Command "playwright install chromium"
+powershell -Command "playwright install firefox"
 ```
 
 #### File lock errors during build
