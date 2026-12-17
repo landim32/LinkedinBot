@@ -31,7 +31,7 @@
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-Derived from `.specify/memory/constitution.md` v3.0.0. Mark each gate PASS / FAIL / N/A with a
+Derived from `.specify/memory/constitution.md` v3.0.1. Mark each gate PASS / FAIL / N/A with a
 one-line justification. Any FAIL must be recorded in Complexity Tracking below or the plan is blocked.
 
 - [ ] **I. Camadas** — Todo arquivo novo/alterado está na camada dona da responsabilidade, sem
