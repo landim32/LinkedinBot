@@ -116,9 +116,9 @@ dotnet build
 dotnet run --project LinkedinBot.Console
 ```
 
-The bot will open Chrome, log into LinkedIn, search for jobs using your configured filters, and automatically apply to positions that match your profile. The cycle repeats every `SearchIntervalMinutes` (default: 5 min).
+The bot will open Firefox, log into LinkedIn, search for jobs using your configured filters, and automatically apply to positions that match your profile. The cycle repeats every `SearchIntervalMinutes` (default: 5 min).
 
-> On the first run, Playwright may require browser installation. Run: `powershell -Command "playwright install chromium"`
+> On the first run, Playwright may require browser installation. Run: `powershell -Command "playwright install firefox"`
 
 ---
 
@@ -128,7 +128,7 @@ The bot will open Chrome, log into LinkedIn, search for jobs using your configur
 - **.NET 8.0** — Target framework with implicit usings and nullable reference types
 
 ### Browser Automation
-- **Microsoft.Playwright 1.49.0** — Browser automation with persistent Chrome context for session persistence
+- **Microsoft.Playwright 1.49.0** — Browser automation with a persistent Firefox context (Chromium optional) for session persistence
 
 ### AI Integration
 - **OpenAI SDK 2.1.0** — GPT-4o integration for job compatibility analysis and intelligent form filling
@@ -321,8 +321,9 @@ cp resume.example.md LinkedinBot.Worker/resume.md
     "Locale": "pt-BR",
     "Headless": false,
     "SlowMo": 500,
-    "UserDataDir": "./user-data",
-    "Channel": "chrome"
+    "UserDataDir": "./user-data/firefox",
+    "Channel": "chrome",
+    "Engine": "firefox"
   },
   "Resume": {
     "MarkdownPath": "./resume.md"
@@ -361,9 +362,9 @@ Write your resume in Markdown format. This is used by the AI to evaluate job com
 | **Browser** | `Locale` | Browser locale | `pt-BR` |
 | **Browser** | `Headless` | Run browser without UI | `false` |
 | **Browser** | `SlowMo` | Delay between actions (ms) | `500` |
-| **Browser** | `UserDataDir` | Path to persist browser session | `./user-data` |
-| **Browser** | `Channel` | Browser channel (`chrome` for local, `chromium` for Docker) | `chrome` |
-| **Browser** | `Engine` | Browser engine: `chromium` (uses `Channel`) or `firefox` | `chromium` |
+| **Browser** | `UserDataDir` | Path to persist browser session (one folder per engine) | `./user-data/firefox` |
+| **Browser** | `Channel` | Chromium only: browser channel (`chrome` for local, `chromium` for Docker) | `chrome` |
+| **Browser** | `Engine` | Browser engine: `firefox` or `chromium` (uses `Channel`). Firefox is the default: LinkedIn refused the e-mail verification code from headless Chromium | `firefox` |
 | **Resume** | `MarkdownPath` | Path to your resume.md | `./resume.md` |
 
 ---
@@ -450,7 +451,7 @@ dotnet ef migrations add <MigrationName> \
 ### Prerequisites
 
 - [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- [Google Chrome](https://www.google.com/chrome/) (or Chromium)
+- Firefox for Playwright (installed in step 2); Google Chrome only if you set `Browser:Engine` to `chromium`
 - [OpenAI API Key](https://platform.openai.com/api-keys)
 - A LinkedIn account
 
@@ -466,7 +467,7 @@ cd LinkedinBot
 #### 2. Install Playwright browsers
 
 ```bash
-powershell -Command "playwright install chromium"
+powershell -Command "playwright install firefox"
 ```
 
 #### 3. Configure the application
@@ -757,7 +758,7 @@ dotnet test LinkedinBot.ApiTests
 ### Application Flow
 
 ```
-1. Initialize Browser (persistent Chrome context)
+1. Initialize Browser (persistent Firefox context)
         │
 2. Ensure LinkedIn Login (session persistence)
         │
@@ -789,7 +790,7 @@ dotnet test LinkedinBot.ApiTests
 | Entry point | `Program.cs` (top-level) | `LinkedInBotWorker.cs` (BackgroundService) |
 | Interactive prompt | Yes (pauses on unrecognized forms) | No (skips automatically) |
 | Default persistence | JSON file | PostgreSQL |
-| Default browser | Chrome (visible) | Chromium (headless) |
+| Default browser | Firefox (visible) | Firefox (headless) |
 | Graceful shutdown | `Ctrl+C` | SIGTERM / Docker stop |
 | DbContext scope | Single scope | Fresh scope per cycle |
 
@@ -846,7 +847,7 @@ Two workflows automate versioning and releases:
 
 **Solution:**
 ```bash
-powershell -Command "playwright install chromium"
+powershell -Command "playwright install firefox"
 ```
 
 #### File lock errors during build
