@@ -14,6 +14,8 @@ stack, convenções, estrutura de pastas e responsabilidades dos agentes.
 - Alterações na constitution só via `/speckit.constitution` (ou `/generate-constitution`).
 - Commits com prefixo `fix:` por padrão (GitVersion); outro prefixo (`feat:`, `major:`...) só quando o
   usuário pedir.
+- Revisão de PR: ao ser pedido para revisar PRs, publique os apontamentos como comentário em cada PR
+  (`gh pr comment <n> --body-file ...`), além de resumi-los na conversa.
 
 ## Build & Run
 
