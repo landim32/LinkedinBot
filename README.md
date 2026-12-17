@@ -506,6 +506,12 @@ cp appsettings.example.json LinkedinBot.Worker/appsettings.json
 cp resume.example.md LinkedinBot.Worker/resume.md
 ```
 
+Create the `.env` and set `POSTGRES_PASSWORD` (required, e.g. `openssl rand -hex 24`; Docker Compose does not start without it):
+
+```bash
+cp .env.example .env
+```
+
 Edit `LinkedinBot.Worker/appsettings.json` — set your LinkedIn/OpenAI credentials. The Worker defaults are already configured for Docker:
 
 ```json
@@ -515,7 +521,7 @@ Edit `LinkedinBot.Worker/appsettings.json` — set your LinkedIn/OpenAI credenti
   },
   "DataConnection": {
     "Provider": "postgres",
-    "ConnectionString": "Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot"
+    "ConnectionString": "Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=your-POSTGRES_PASSWORD"
   },
   "Browser": {
     "Headless": true,
@@ -543,12 +549,13 @@ docker attach linkedinbot-worker   # type only the code; detach with Ctrl+P, Ctr
 
 Login screenshots are saved to `./docker-debug/` (gitignored: they show your e-mail). If the login fails, the Worker pauses instead of retrying; resume with `docker compose restart worker`.
 
-#### Optional `.env`
+#### `.env` variables
 
-Without a `.env` file the defaults above apply. To change them, run `cp .env.example .env`:
+Only `POSTGRES_PASSWORD` is required; without the others the defaults below apply:
 
 | Variable | Default | Effect |
 |----------|---------|--------|
+| `POSTGRES_PASSWORD` | — (required) | Password of the Postgres user, used by Postgres, the Worker and the API. An existing `postgres-data` volume keeps its original password (old default `linkedinbot`) |
 | `BROWSER_ENGINE` | `firefox` | `chromium` uses `Browser__Channel` instead |
 | `BROWSER_USER_DATA_DIR` | `/app/user-data/firefox` | Browser profile folder; use one per engine |
 | `LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE` | `true` | `false` waits 120 s for the verification in the browser window |
@@ -601,7 +608,7 @@ environment:
   - JobSearch__MaxApplicationsPerRun=10
   - OpenAI__Model=gpt-4o-mini
   - DataConnection__Provider=postgres
-  - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+  - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
   - Browser__Headless=true
   - Browser__Engine=firefox
 ```
