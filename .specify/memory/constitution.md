@@ -1,22 +1,24 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 3.0.0 → 3.0.1
-Bump rationale: PATCH. Completa a tabela de Variáveis de Ambiente com as variáveis que o Worker usa no
-Docker; nenhum princípio muda (item 4 da revisão da PR #41).
+Version change: 3.0.1 → 3.0.2
+Bump rationale: PATCH. Na tabela de Variáveis de Ambiente, o padrão de `Browser__Engine` passa de
+`chromium` para `firefox` (Console e Worker), porque o LinkedIn recusou o código de verificação vindo
+do Chromium headless; nenhum princípio nem seção muda (pedido do usuário, PR #41, 2026-12-17).
 
 Modified principles / sections:
-  - Variáveis de Ambiente → acrescentadas `Browser__Channel`, `Browser__Engine`,
-    `Browser__UserDataDir`, `LinkedIn__VerificationCodeFromConsole` e `JobSearch__InteractivePrompt`
+  - Variáveis de Ambiente → `Browser__Engine`: `firefox` (padrão) ou `chromium`;
+    `Browser__UserDataDir`: padrão `./user-data/firefox`, uma pasta por engine
 
 Added sections: nenhuma
 Removed sections: nenhuma
 
 Templates requiring updates:
-  ⚠ .specify/templates/plan-template.md — o Constitution Check ainda cita a v3.0.0 (só o número)
+  ✅ .specify/templates/plan-template.md — Constitution Check cita a v3.0.2
   ✅ .specify/templates/spec-template.md — sem mudança necessária
-  ✅ .specify/templates/tasks-template.md — sem mudança necessária
-  ✅ CLAUDE.md e README.md — seção Docker já descreve as variáveis
+  ⚠ .specify/templates/tasks-template.md — ainda cita "constitution v2.0.0" (anterior a esta emenda;
+    não alterado aqui, a pedido)
+  ✅ CLAUDE.md e README.md — já descrevem o Firefox como padrão (mesmo PR)
 
 Follow-up TODOs (vindos da 3.0.0, não revisados nesta emenda):
   - CLAUDE.md (Architecture/Conventions/Versioning) e README.md (camada SaaS), apontados como
@@ -328,8 +330,8 @@ a skill `dotnet-multi-tenant`, banco por tenant, `X-Tenant-Id` nem claim `tenant
 | `OpenAI__ApiKey` / `OpenAI__Endpoint` / `OpenAI__Model` | Sim | Provedor de IA (OpenAI ou compatível) |
 | `Browser__Headless` | Sim no Worker/CloudWorker | `true` em hosts sem tela |
 | `Browser__Channel` | Não | Canal do Chromium; ignorado com Firefox |
-| `Browser__Engine` | Não | `chromium` (padrão) ou `firefox` (Worker no Docker) |
-| `Browser__UserDataDir` | Não | Pasta do perfil do navegador; uma por engine |
+| `Browser__Engine` | Não | `firefox` (padrão; Console e Worker) ou `chromium` (usa `Browser__Channel`) |
+| `Browser__UserDataDir` | Não | Pasta do perfil do navegador; uma por engine (padrão `./user-data/firefox`) |
 | `LinkedIn__VerificationCodeFromConsole` | Não | Pede no terminal o código enviado por e-mail (`true` no Worker no Docker) |
 | `JobSearch__InteractivePrompt` | Não | `false` no Worker (não pausa em formulário desconhecido) |
 
@@ -413,4 +415,4 @@ O bot local (Console/Worker, PR #26) já está em conformidade. A camada SaaS em
   princípios; desvios precisam de justificativa explícita na tabela Complexity Tracking do `plan.md`.
   Desvio não documentado é defeito bloqueante.
 
-**Version**: 3.0.1 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-16
+**Version**: 3.0.2 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-17
