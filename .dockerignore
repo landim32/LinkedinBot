@@ -21,3 +21,19 @@ LinkedinBot.Api/appsettings.json
 **/data/files/
 **/secrets/
 *.pfx
+
+# Personal files, secrets and login screenshots (they show the e-mail): never in the build context
+**/.env
+**/docker-debug/
+**/debug/
+**/dumps/
+**/user-data.*/
+**/appsettings.json
+**/resume.md
+docker-compose.override.yml
+**/*.bak-*
+# Local databases with the job history (personal data)
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/job-history*.json
