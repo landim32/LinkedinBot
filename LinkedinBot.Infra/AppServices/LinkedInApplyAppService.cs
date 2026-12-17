@@ -450,10 +450,11 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
 
                 // Check if already has a valid selection (not the placeholder)
                 var currentValue = await select.InputValueAsync();
-                _logger.LogInformation("Select {Index} current value attribute: '{Value}'", i, currentValue?.Trim());
+                // The current value is not logged: LinkedIn pre-fills selects with personal data such as the e-mail
+                // (constitution, Princípio V).
                 if (!string.IsNullOrWhiteSpace(currentValue) && !IsPlaceholderOption(currentValue))
                 {
-                    _logger.LogInformation("Select already has valid value: '{Value}', skipping", currentValue.Trim());
+                    _logger.LogInformation("Select {Index} already has a value, skipping", i);
                     continue;
                 }
 
@@ -470,8 +471,8 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                     optionPairs.Add((val, txt));
                 }
 
-                _logger.LogInformation("Select options found: [{Options}]",
-                    string.Join(", ", optionPairs.Select(p => $"{p.Text} (value={p.Value})")));
+                // Only the count: the option texts plus the chosen position would reveal the answer (Princípio V).
+                _logger.LogInformation("Select {Index}: {Count} option(s) found", i, optionPairs.Count);
 
                 var validPairs = optionPairs
                     .Where(p => !string.IsNullOrWhiteSpace(p.Text) && !IsPlaceholderOption(p.Text))
