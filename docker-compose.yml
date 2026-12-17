@@ -104,6 +104,9 @@ services:
     environment:
       - Browser__Headless=true
       - Browser__Channel=chromium
+      # Firefox, like the Worker: LinkedIn refused the verification code from headless Chromium.
+      - Browser__Engine=firefox
+      - Browser__UserDataDir=/app/user-data/firefox
 
 volumes:
   postgres-data:
