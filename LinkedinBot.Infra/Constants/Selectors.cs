@@ -48,6 +48,9 @@ public static class Selectors
     // New Easy Apply layout: plain-text error messages (no CSS class to rely on)
     public const string FormErrorTextPattern =
         "^(Este campo é obrigatório|Valor inválido|Insira um valor válido|Insira uma resposta válida|Digite um número|Insira um número|Selecione uma opção|Faça uma seleção)";
+    // Field flagged as invalid: legacy layout sets aria-invalid; the new one points to the error text via aria-describedby
+    public const string FieldInvalidAttribute = "aria-invalid";
+    public const string FieldDescribedByAttribute = "aria-describedby";
     // Radio groups: legacy <fieldset> and the new role='radiogroup'
     public const string FormRadioGroup = "fieldset, [role='radiogroup']";
     public const string FormRadioInput = "input[type='radio']";

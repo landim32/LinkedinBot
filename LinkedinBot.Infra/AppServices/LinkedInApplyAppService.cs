@@ -779,12 +779,17 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
     private static async Task<bool> IsFieldInvalidAsync(ILocator input)
     {
         // New layout: the error is in the field's helper text (aria-describedby); legacy: aria-invalid.
-        return await input.EvaluateAsync<bool>(@"(el, pattern) => {
-            if (el.getAttribute('aria-invalid') === 'true') return true;
-            const re = new RegExp(pattern);
-            return (el.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
+        return await input.EvaluateAsync<bool>(@"(el, sel) => {
+            if (el.getAttribute(sel.invalidAttribute) === 'true') return true;
+            const re = new RegExp(sel.pattern);
+            return (el.getAttribute(sel.describedByAttribute) ?? '').split(/\s+/).filter(Boolean)
                 .some(id => re.test((document.getElementById(id)?.innerText ?? '').trim()));
-        }", Selectors.FormErrorTextPattern);
+        }", new
+        {
+            pattern = Selectors.FormErrorTextPattern,
+            invalidAttribute = Selectors.FieldInvalidAttribute,
+            describedByAttribute = Selectors.FieldDescribedByAttribute
+        });
     }
 
     private async Task DismissSafetyReminderAsync(IPage page)
