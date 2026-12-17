@@ -6,7 +6,8 @@ services:
     environment:
       POSTGRES_DB: linkedinbot
       POSTGRES_USER: linkedinbot
-      POSTGRES_PASSWORD: linkedinbot
+      # Required, from .env (never in Git): docker compose refuses to start without it.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     ports:
@@ -45,7 +46,7 @@ services:
       Browser__UserDataDir: ${BROWSER_USER_DATA_DIR:-/app/user-data/firefox}
       LinkedIn__VerificationCodeFromConsole: ${LINKEDIN_VERIFICATION_CODE_FROM_CONSOLE:-true}
       DataConnection__Provider: postgres
-      DataConnection__ConnectionString: Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      DataConnection__ConnectionString: Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
       JobSearch__InteractivePrompt: "false"
 
   api:
@@ -79,9 +80,9 @@ services:
       # Required outside Development: PFX with private key, e.g. created with openssl (see README).
       - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
       - DataProtection__CertificatePassword=${DATA_PROTECTION_CERTIFICATE_PASSWORD:-}
-      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
       - DataConnection__Provider=postgres
-      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
 
   # Console service (for local development with interactive prompt)
   linkedinbot:
