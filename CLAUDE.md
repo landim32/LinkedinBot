@@ -29,7 +29,7 @@ docker compose --profile api up --build         # Run SaaS API (+ Postgres + Wor
 
 **Playwright install (Windows):**
 ```bash
-powershell -Command "playwright install chromium"
+powershell -Command "playwright install firefox"
 ```
 
 **EF Core migrations:**
@@ -79,7 +79,7 @@ Clean Architecture with 10 projects. Dependency flow: Console/Worker → Applica
 - **`InteractivePrompt` config** controls unrecognized form behavior: `true` (Console) pauses for user input, `false` (Worker) skips.
 - **Selectors centralized** in `Infra/Constants/Selectors.cs` — update here when LinkedIn changes DOM.
 - **Current LinkedIn layouts (2026):** the login form uses generated ids and a hidden duplicate form, so login fields are matched by `autocomplete`/label and only `:visible` elements; "Entrar" is found by role. In Easy Apply, radio groups have the question in a `<p>` before the `fieldset`, empty `<label>`s drawn as the radio circle and visually hidden inputs (select by clicking the label); validation errors are plain-text `<p>` messages matched by `Selectors.FormErrorTextPattern`. Review/Next both check that the step advanced; a field rejected by the form is asked to the AI again once.
-- **Browser engine** is config-selectable via `Browser:Engine`: `chromium` (default, uses `Channel`) | `firefox`. The Docker Worker uses Firefox: LinkedIn refused the e-mail verification code from headless Chromium. Chromium and Firefox profiles are not compatible, so each engine needs its own `UserDataDir`.
+- **Browser engine** is config-selectable via `Browser:Engine`: `firefox` (default, Console and Worker) | `chromium` (uses `Channel`). Firefox is the default because LinkedIn refused the e-mail verification code from headless Chromium. Chromium and Firefox profiles are not compatible, so each engine needs its own `UserDataDir` (default `./user-data/firefox`).
 - **Login verification code:** with `LinkedIn:VerificationCodeFromConsole=true` the bot asks for LinkedIn's e-mail code on stdin (`ConsoleLineReader`), for up to `LinkedIn:VerificationCodeTimeoutMinutes` (default 15). Default `false` keeps the original behaviour (wait 120 s for the verification in the browser window).
 
 ### DI Lifetimes
@@ -101,7 +101,7 @@ All settings use `IOptions<T>` pattern. Section names: `LinkedIn`, `OpenAI`, `Jo
 }
 ```
 
-Other bot settings added for the current LinkedIn layouts: `Browser:Engine` (`chromium` | `firefox`), `LinkedIn:VerificationCodeFromConsole` (default `false`) and `LinkedIn:VerificationCodeTimeoutMinutes` (default `15`).
+Other bot settings added for the current LinkedIn layouts: `Browser:Engine` (`firefox` default | `chromium`), `LinkedIn:VerificationCodeFromConsole` (default `false`) and `LinkedIn:VerificationCodeTimeoutMinutes` (default `15`).
 
 Sensitive files (`appsettings.json`, `resume.md`) are gitignored — only `.example` variants are tracked.
 
@@ -115,7 +115,7 @@ Sensitive files (`appsettings.json`, `resume.md`) are gitignored — only `.exam
 
 ## Docker
 
-Single parametrized `Dockerfile` with `ARG PROJECT` (defaults to Console). `docker-compose.yml` services: `postgres` (16-alpine), `worker` (auto-migrates on startup), `linkedinbot` (console, optional profile). The Postgres password comes only from `POSTGRES_PASSWORD` in `.env` (required: compose refuses to start without it); the Worker and API connection strings use `Password=${POSTGRES_PASSWORD}`. Worker overrides: `DataConnection__Provider=postgres`, `DataConnection__ConnectionString=...`, `Browser__Headless=true`, `Browser__Engine=firefox` (`Browser__UserDataDir=/app/user-data/firefox`).
+Single parametrized `Dockerfile` with `ARG PROJECT` (defaults to Console). `docker-compose.yml` services: `postgres` (16-alpine), `worker` (auto-migrates on startup), `linkedinbot` (console, optional profile; also Firefox, profile `/app/user-data/firefox`). The Postgres password comes only from `POSTGRES_PASSWORD` in `.env` (required: compose refuses to start without it); the Worker and API connection strings use `Password=${POSTGRES_PASSWORD}`. Worker overrides: `DataConnection__Provider=postgres`, `DataConnection__ConnectionString=...`, `Browser__Headless=true`, `Browser__Engine=firefox` (`Browser__UserDataDir=/app/user-data/firefox`).
 
 The compose Worker already runs with `stdin_open: true`, `tty: true` and `LinkedIn__VerificationCodeFromConsole=true` (the browser and code settings can be changed in `.env`, see `.env.example`). When LinkedIn asks for the e-mail code, run `docker attach linkedinbot-worker` and type only the code (detach with Ctrl+P, Ctrl+Q — Ctrl+C stops the bot). If the login fails the Worker pauses instead of exiting, so `restart: unless-stopped` does not loop into new logins; resume with `docker compose restart worker`. Login screenshots go to `./docker-debug`; `.env`, `docker-compose.override.yml` and `docker-debug/` are gitignored.
 
