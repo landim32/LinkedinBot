@@ -50,6 +50,26 @@ public class SaasLinkedInSessionRepository : ILinkedInSessionRepository
         await _context.SaveChangesAsync();
     }
 
+    public async Task<bool> TryUpdateStorageStateAsync(
+        LinkedInSessionVersion version, string encryptedStorageState, DateTime? expiresAt, int cookieCount)
+    {
+        if (_context.CurrentUserId <= 0)
+            throw new UnauthorizedException();
+
+        // One statement: the database checks the version and writes in the same step, so a change the user makes at
+        // the same time is never overwritten. The query filter keeps it to the current user's row. Not GetAsync() +
+        // UpdateAsync(): the tracked entity holds the values read at the start of the run, so comparing against it
+        // would always pass and the update would write every column, bringing back credentials the user removed.
+        var changed = await _context.LinkedInSessions
+            .Where(s => s.LinkedInSessionId == version.LinkedInSessionId && s.UpdatedAt == version.UpdatedAt)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(e => e.EncryptedStorageState, encryptedStorageState)
+                .SetProperty(e => e.StorageStateExpiresAt, expiresAt)
+                .SetProperty(e => e.CookieCount, cookieCount)
+                .SetProperty(e => e.UpdatedAt, DateTime.UtcNow));
+        return changed == 1;
+    }
+
     public async Task DeleteAsync(LinkedInSession session)
     {
         _context.LinkedInSessions.Remove(session);

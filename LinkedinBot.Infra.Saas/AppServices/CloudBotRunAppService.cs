@@ -72,6 +72,9 @@ public class CloudBotRunAppService : ICloudBotRunAppService
         if (string.IsNullOrWhiteSpace(resumeMarkdown))
             return CloudBotRunResult.Skip(BotRun.REASON_NO_RESUME);
 
+        // The version goes first: if the user changes the session between this read and the cookies, the version is
+        // older than the cookies and the refreshed ones are discarded at the end, never the other way round.
+        var sessionVersion = await _sessions.GetVersionAsync();
         var storageState = await _sessions.GetStorageStateAsync();
         var credentials = await _sessions.GetCredentialsAsync();
         if (storageState is null && credentials is null)
@@ -108,7 +111,7 @@ public class CloudBotRunAppService : ICloudBotRunAppService
             }
 
             if (result.SkipReason is null)
-                await KeepRefreshedSessionAsync(browser);
+                await KeepRefreshedSessionAsync(browser, sessionVersion);
             return result;
         }
         finally
@@ -163,14 +166,21 @@ public class CloudBotRunAppService : ICloudBotRunAppService
         }
     }
 
-    /// <summary>LinkedIn refreshes cookies while browsing; keep them (encrypted) so the session lasts longer.</summary>
-    private async Task KeepRefreshedSessionAsync(IBrowserSession browser)
+    /// <summary>
+    /// LinkedIn refreshes cookies while browsing; keep them (encrypted) so the session lasts longer, but only if the
+    /// session is still the one the run started with: a session the user disconnected, replaced or edited during the
+    /// run is never recreated or overwritten. Discarding the cookies does not change the run's result.
+    /// </summary>
+    private async Task KeepRefreshedSessionAsync(IBrowserSession browser, LinkedInSessionVersion? sessionVersion)
     {
+        if (sessionVersion is null)
+            return;
+
         try
         {
             var json = await browser.ExportStorageStateAsync();
             await using var content = new MemoryStream(Encoding.UTF8.GetBytes(json), writable: false);
-            await _sessions.SaveStorageStateAsync(content);
+            await _sessions.TryRefreshStorageStateAsync(sessionVersion, content);
         }
         catch (Exception ex) when (ex is AppException or PlaywrightException)
         {

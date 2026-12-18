@@ -119,6 +119,33 @@ public class LinkedInSessionService : ILinkedInSessionService
         _logger.LogInformation("User {UserId} disconnected the LinkedIn session.", session.UserId);
     }
 
+    public async Task<LinkedInSessionVersion?> GetVersionAsync()
+    {
+        var session = await _repository.GetAsync();
+        return session is null ? null : new LinkedInSessionVersion(session.LinkedInSessionId, session.UpdatedAt);
+    }
+
+    public async Task<bool> TryRefreshStorageStateAsync(
+        LinkedInSessionVersion version, Stream content, CancellationToken cancellationToken = default)
+    {
+        var userId = RequireUser();
+        var json = await ReadLimitedAsync(content, LinkedInSession.STORAGE_STATE_MAX_CHARACTERS, cancellationToken);
+        var state = FilterStorageState(json, DateTime.UtcNow);
+
+        var kept = await _repository.TryUpdateStorageStateAsync(
+            version,
+            _protector.Protect(userId, PURPOSE_STORAGE_STATE, state.Json),
+            state.ExpiresAt,
+            state.CookieCount);
+
+        // Only the user id: never cookies, e-mail or password.
+        if (kept)
+            _logger.LogInformation("A bot run kept the refreshed LinkedIn cookies of user {UserId} ({Count} cookies).", userId, state.CookieCount);
+        else
+            _logger.LogInformation("The LinkedIn session of user {UserId} changed during a bot run: the refreshed cookies were discarded.", userId);
+        return kept;
+    }
+
     public async Task<string?> GetStorageStateAsync()
     {
         var session = await _repository.GetAsync();

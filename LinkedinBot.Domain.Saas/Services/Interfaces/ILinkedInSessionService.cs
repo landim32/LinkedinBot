@@ -1,3 +1,4 @@
+using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.DTO.LinkedInSessions;
 
 namespace LinkedinBot.Domain.Saas.Services.Interfaces;
@@ -26,6 +27,20 @@ public interface ILinkedInSessionService
 
     /// <summary>Disconnects: removes the storage state and the credentials.</summary>
     Task DeleteAsync();
+
+    /// <summary>
+    /// For the cloud bot: the session as the user left it (see <see cref="LinkedInSessionVersion"/>), read before the
+    /// run takes its cookies. Null when the user has no session.
+    /// </summary>
+    Task<LinkedInSessionVersion?> GetVersionAsync();
+
+    /// <summary>
+    /// For the cloud bot: keeps the cookies a run refreshed, same limits, filter and encryption as
+    /// <see cref="SaveStorageStateAsync"/>, but only if the session is still <paramref name="version"/>. Never creates
+    /// a session and never changes the credentials. Returns false when the user disconnected, replaced or edited the
+    /// session meanwhile: the refreshed cookies are discarded and the user's change stands.
+    /// </summary>
+    Task<bool> TryRefreshStorageStateAsync(LinkedInSessionVersion version, Stream content, CancellationToken cancellationToken = default);
 
     /// <summary>For the cloud bot: the decrypted storage state, or null when missing or no longer decryptable.</summary>
     Task<string?> GetStorageStateAsync();
