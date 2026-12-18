@@ -60,16 +60,17 @@ Esperado: 0 avisos, 0 erros, os 427 testes atuais (com os que mudarem de método
 - trecho do log **sem** e-mail, respostas, caminhos pessoais nem currículo. Empresa e vaga só com o aval do usuário;
 - as capturas de `docker-debug/` mostram o formulário preenchido e **não** vão para a PR.
 
-## Execução real (2026-12-18): parcial, ainda não vale como comprovação
+## Execução real (2026-12-18)
 
-Commit `ce9be51`, imagem `linkedinbot-worker:issue-10`, Worker no Docker, Firefox sem janela, limite de 1
-candidatura e reinício automático desligado.
+Worker no Docker, Firefox sem janela, limite de 1 candidatura, reinício automático desligado.
 
-| Execução | Resultado |
-|---|---|
-| 1 (16:33) | Login ativo, busca com 2 vagas, as 2 já analisadas antes. Nenhuma análise nova |
-| 2 (16:34) | Login ativo, busca com 20 vagas, 11 novas analisadas pela IA, todas incompatíveis. Nenhum formulário aberto |
+| Imagem | Execuções | Resultado |
+|---|---|---|
+| Código do branch (`ce9be51`) | 6, a última interrompida à mão | 16 vagas analisadas, todas recusadas pela IA. Formulário não aberto |
+| Teste: prompt e limiar em 50% | 3, a última interrompida à mão | 20 vagas analisadas, todas recusadas |
+| Teste: filtro da IA desligado | 1 | 24 vagas coletadas, 1 formulário preenchido, currículo anexado e **1 candidatura enviada** |
 
-- **Exercitado**: navegador, login já salvo, busca, análise com o limiar padrão e gravação do histórico. Nenhum erro no log.
-- **Falta**: percorrer o formulário de candidatura simplificada e enviar 1 candidatura (FR-010, SC-006).
-- **Log**: sem e-mail, credenciais nem conteúdo do currículo.
+- **Etapas exercitadas**: login já salvo, feed, busca, análise, formulário de 1 etapa, envio e gravação do histórico. Nenhuma linha de erro nos logs; 2 avisos de busca sem resultados.
+- **Diferença para o branch na execução com envio**: `JobAnalyzerService` aceitando qualquer vaga e, no Worker, vagas de nível inicial primeiro. O `LinkedInApplyAppService` é o do branch. O filtro real foi exercitado nas 6 primeiras execuções.
+- **Limites**: o bot registra sucesso depois do clique em "Enviar candidatura" e não captura a confirmação do LinkedIn. Não houve formulário de várias etapas.
+- **Log**: sem e-mail, telefone, respostas, credenciais nem conteúdo do currículo.
