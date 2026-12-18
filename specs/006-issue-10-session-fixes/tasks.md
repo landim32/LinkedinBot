@@ -93,8 +93,8 @@
 
 **Nota**: não depende do código da US1 e da US2, mas deve rodar no commit final. Passo a passo no `specs/006-issue-10-session-fixes/quickstart.md`, seção 2.
 
-- [ ] T017 [US3] Construir a imagem `linkedinbot-worker:issue-10` com o `Dockerfile` do worktree (`--build-arg PROJECT=LinkedinBot.Worker`) (depende de T016)
-- [ ] T018 🔒 [US3] Pedir ao usuário a busca a usar e a autorização para enviar 1 candidatura real, e criar fora do repositório o override com a imagem, `restart: "no"`, `JobSearch__MaxApplicationsPerRun: "1"` e `JobSearch__Keywords`, para uso com o `docker-compose.yml` do checkout principal (depende de T017)
+- [X] T017 [US3] Construir a imagem `linkedinbot-worker:issue-10` com o `Dockerfile` do worktree (`--build-arg PROJECT=LinkedinBot.Worker`) (depende de T016)
+- [X] T018 🔒 [US3] Pedir ao usuário a busca a usar e a autorização para enviar 1 candidatura real, e criar fora do repositório o override com a imagem, `restart: "no"`, `JobSearch__MaxApplicationsPerRun: "1"` e `JobSearch__Keywords`, para uso com o `docker-compose.yml` do checkout principal (depende de T017)
 - [ ] T019 🔒 [US3] Subir só o Worker com os três arquivos de compose (`docker-compose.yml`, `docker-compose.override.yml` e o temporário; `--no-deps --no-build`), conferir imagem e política de reinício, acompanhar o log e parar o container no primeiro envio. Se o login não chegar ao feed, parar na hora e analisar, sem nova tentativa (depende de T018)
 - [ ] T020 [US3] Revisar o log da execução: etapas alcançadas, exatamente 1 envio e nenhum dado pessoal vindo do fluxo de candidatura. Registrar data, commit, host, navegador e resultado em `specs/006-issue-10-session-fixes/quickstart.md`, numa seção "Execução real" (depende de T019)
 

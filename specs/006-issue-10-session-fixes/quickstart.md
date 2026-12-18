@@ -59,3 +59,17 @@ Esperado: 0 avisos, 0 erros, os 427 testes atuais (com os que mudarem de método
 - etapas alcançadas: feed, busca, análise, formulário e envio de 1 candidatura;
 - trecho do log **sem** e-mail, respostas, caminhos pessoais nem currículo. Empresa e vaga só com o aval do usuário;
 - as capturas de `docker-debug/` mostram o formulário preenchido e **não** vão para a PR.
+
+## Execução real (2026-12-18): parcial, ainda não vale como comprovação
+
+Commit `ce9be51`, imagem `linkedinbot-worker:issue-10`, Worker no Docker, Firefox sem janela, limite de 1
+candidatura e reinício automático desligado.
+
+| Execução | Resultado |
+|---|---|
+| 1 (16:33) | Login ativo, busca com 2 vagas, as 2 já analisadas antes. Nenhuma análise nova |
+| 2 (16:34) | Login ativo, busca com 20 vagas, 11 novas analisadas pela IA, todas incompatíveis. Nenhum formulário aberto |
+
+- **Exercitado**: navegador, login já salvo, busca, análise com o limiar padrão e gravação do histórico. Nenhum erro no log.
+- **Falta**: percorrer o formulário de candidatura simplificada e enviar 1 candidatura (FR-010, SC-006).
+- **Log**: sem e-mail, credenciais nem conteúdo do currículo.
