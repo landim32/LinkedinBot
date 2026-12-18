@@ -57,9 +57,18 @@ public class SaasBotQueueStoreRepository : IBotQueueStoreAppService
         catch (DbUpdateException ex) when (SaasResumeRepository.IsUniqueViolation(ex))
         {
             // The partial unique index: the user already has an active run.
-            _context.Entry(run).State = EntityState.Detached;
+            Detach(run);
             run.BotRunId = 0;
             return false;
+        }
+        catch
+        {
+            // Any other failure (a search deleted since ListDueAsync breaks the foreign key, a cancellation, the
+            // database going away): the caller skips this search, so the run must not stay Added in the context shared
+            // by the whole dispatch, or every SaveChangesAsync after this one would try to insert it again and fail.
+            Detach(run);
+            run.BotRunId = 0;
+            throw;
         }
     }
 
@@ -75,8 +84,19 @@ public class SaasBotQueueStoreRepository : IBotQueueStoreAppService
     public async Task DeleteRunAsync(BotRun run)
     {
         _context.BotRuns.Remove(run);
-        await _context.SaveChangesAsync();
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch
+        {
+            // Same as TryAddRunAsync: a run left Deleted in the shared context would make every later save fail.
+            Detach(run);
+            throw;
+        }
     }
+
+    private void Detach(BotRun run) => _context.Entry(run).State = EntityState.Detached;
 
     public Task SetNextRunAsync(long searchPreferenceId, DateTime nextRunAt) =>
         _context.SearchPreferences.IgnoreQueryFilters()

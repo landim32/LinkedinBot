@@ -126,6 +126,9 @@ public static class SaasInitializer
         services.AddScoped<DispatchDueSearchesJob>();
         services.AddSingleton<IBotJobQueueAppService, HangfireBotJobQueueAppService>();
 
+        var storageOptions = CloudBotStorageOptions(settings);
+        ValidateCloudBotStorageOptions(storageOptions, settings);
+
         services.AddHangfire(config => config
             .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
             .UseSimpleAssemblyNameTypeSerializer()
@@ -140,9 +143,52 @@ public static class SaasInitializer
             })
             .UsePostgreSqlStorage(
                 options => options.UseNpgsqlConnection(connectionString),
-                new PostgreSqlStorageOptions { SchemaName = settings.HangfireSchema, PrepareSchemaIfNecessary = true }));
+                storageOptions));
 
         return services;
+    }
+
+    /// <summary>
+    /// Hangfire's Postgres storage options for the bot queue. Two timeouts decide whether a user can ever have two
+    /// runs at the same time, so neither keeps the library default (30 min / 10 min):
+    /// <list type="bullet">
+    /// <item>The job reservation (<c>InvisibilityTimeout</c>) is sliding: the server renews it in the background while
+    /// the job runs, so a run of any length is not handed to a second worker. If the worker dies, the job comes back
+    /// only after the user lock it left behind has expired (<see cref="BotQueueSettings.JobInvisibilityTimeout"/>);
+    /// any sooner and the retries would be wasted on that lock. (The renewal does not work with
+    /// <c>IsLightweightServer</c>; the CloudWorker uses the full server.)</item>
+    /// <item>The per-user lock (<c>DistributedLockTimeout</c>) is <b>not</b> renewed: it expires that long after it was
+    /// taken, and whoever asks for it next removes it. It therefore has to outlive the longest run
+    /// (<see cref="BotQueueSettings.UserLockTimeout"/>). It is global to the storage, so it also applies to the
+    /// dispatcher's <c>[DisableConcurrentExecution]</c> lock.</item>
+    /// </list>
+    /// </summary>
+    public static PostgreSqlStorageOptions CloudBotStorageOptions(BotQueueSettings settings) => new()
+    {
+        SchemaName = settings.HangfireSchema,
+        PrepareSchemaIfNecessary = true,
+        UseSlidingInvisibilityTimeout = true,
+        InvisibilityTimeout = settings.JobInvisibilityTimeout(),
+        DistributedLockTimeout = settings.UserLockTimeout()
+    };
+
+    /// <summary>
+    /// Fail fast when the queue storage could run the same user twice: the job reservation must be renewed and
+    /// outlive the user lock, and the user lock must outlive the longest run (see <see cref="CloudBotStorageOptions"/>).
+    /// </summary>
+    public static void ValidateCloudBotStorageOptions(PostgreSqlStorageOptions options, BotQueueSettings settings)
+    {
+        if (!options.UseSlidingInvisibilityTimeout)
+            throw new InvalidOperationException(
+                "The bot queue storage needs UseSlidingInvisibilityTimeout = true, or a long run goes back to the queue and runs twice.");
+        if (options.InvisibilityTimeout < settings.JobInvisibilityTimeout())
+            throw new InvalidOperationException(
+                $"The bot queue storage InvisibilityTimeout must be at least {settings.JobInvisibilityTimeout().TotalMinutes:0} min " +
+                "(the user lock + margin), or the job of a crashed worker comes back while its user is still locked.");
+        if (options.DistributedLockTimeout < settings.UserLockTimeout())
+            throw new InvalidOperationException(
+                $"The bot queue storage DistributedLockTimeout must be at least BotQueue:RunTimeoutMinutes + {BotQueueSettings.USER_LOCK_MARGIN_MINUTES} minutes " +
+                $"({settings.UserLockTimeout().TotalMinutes:0} min), or the user lock expires while the run is still going.");
     }
 
     /// <summary>Fail fast on a BotQueue section that would break the queue.</summary>

@@ -44,6 +44,48 @@ public class BotQueueSettingsTest
     }
 
     [Fact]
+    public void UserLockTimeout_ShouldBeTheRunTimeoutPlusTheMargin_ByDefault()
+    {
+        // Arrange
+        var settings = new BotQueueSettings();
+
+        // Act
+        var timeout = settings.UserLockTimeout();
+
+        // Assert
+        Assert.Equal(TimeSpan.FromMinutes(35), timeout);
+    }
+
+    [Fact]
+    public void UserLockTimeout_ShouldFollowTheConfiguredRunTimeout()
+    {
+        // Arrange
+        var settings = new BotQueueSettings { RunTimeoutMinutes = 60 };
+
+        // Act
+        var timeout = settings.UserLockTimeout();
+
+        // Assert
+        Assert.Equal(TimeSpan.FromMinutes(65), timeout);
+    }
+
+    [Theory]
+    [InlineData(30, 36)]
+    [InlineData(60, 66)]
+    public void JobInvisibilityTimeout_ShouldOutliveTheUserLock(int runTimeoutMinutes, int expectedMinutes)
+    {
+        // Arrange
+        var settings = new BotQueueSettings { RunTimeoutMinutes = runTimeoutMinutes };
+
+        // Act
+        var timeout = settings.JobInvisibilityTimeout();
+
+        // Assert
+        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes), timeout);
+        Assert.True(timeout > settings.UserLockTimeout());
+    }
+
+    [Fact]
     public void MaxRunLifetime_ShouldHaveNoRetryDelays_WithASingleAttempt()
     {
         // Arrange

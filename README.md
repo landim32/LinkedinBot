@@ -757,7 +757,7 @@ dotnet run --project LinkedinBot.CloudWorker    # local (the API applies the Saa
 docker compose --profile api up --build         # Docker: API + CloudWorker (--scale cloudworker=3 to scale)
 ```
 
-`BotQueue` settings: `WorkerCount` (parallel runs per instance, default `2`), `MaxAttempts` (`3`), `RetryDelaysSeconds` (`[60, 300]`, the last one repeats), `RunTimeoutMinutes` (`30`), `MaxDispatchPerMinute` (`100`), `HangfireSchema` (`hangfire`). The CloudWorker needs the same `SaasDatabase` and `DataProtection` certificate as the API (it reads the users' LinkedIn sessions). A run that stays active longer than every attempt plus the retry delays and one hour is moved to dead-letter by the dispatcher, so a crashed worker never blocks a user.
+`BotQueue` settings: `WorkerCount` (parallel runs per instance, default `2`), `MaxAttempts` (`3`), `RetryDelaysSeconds` (`[60, 300]`, the last one repeats), `RunTimeoutMinutes` (`30`), `MaxDispatchPerMinute` (`100`), `HangfireSchema` (`hangfire`). The CloudWorker needs the same `SaasDatabase` and `DataProtection` certificate as the API (it reads the users' LinkedIn sessions). A run that stays active longer than every attempt plus the retry delays and one hour is moved to dead-letter by the dispatcher, so a crashed worker never blocks a user. The queue never runs a user twice at the same time: Hangfire keeps renewing the reservation of a running job and the per-user lock lasts `RunTimeoutMinutes` + 5 minutes. The job of a crashed worker is back in the queue after `RunTimeoutMinutes` + 6 minutes, once that lock has expired. Both times are derived from `RunTimeoutMinutes`. The CloudWorker refuses to start if the storage options would break either rule.
 
 ### Tests
 

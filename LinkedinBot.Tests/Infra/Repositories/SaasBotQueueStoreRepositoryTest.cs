@@ -146,6 +146,54 @@ public class SaasBotQueueStoreRepositoryTest : IDisposable
         Assert.True(first.BotRunId > 0);
         Assert.False(addedSecond);
         Assert.Equal(0, second.BotRunId);
+        Assert.Equal(EntityState.Detached, context.Entry(second).State);
+    }
+
+    [Fact]
+    public async Task TryAddRunAsync_ShouldDetachTheRunAndRethrow_OnAnyOtherFailure_AndKeepTheContextUsable()
+    {
+        // Arrange (the search was deleted between ListDueAsync and the insert: the foreign key refuses the run)
+        var alice = ReadyUser("alice@example.com");
+        var bob = ReadyUser("bob@example.com");
+        var bobSearch = AddSearch(bob);
+        await using var context = _database.CreateContext(0);
+        var repository = new SaasBotQueueStoreRepository(context);
+        var orphan = new BotRun { UserId = alice, SearchPreferenceId = 999_999, QueuedAt = NOW };
+        var next = new BotRun { UserId = bob, SearchPreferenceId = bobSearch, QueuedAt = NOW };
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => repository.TryAddRunAsync(orphan));
+        var addedNext = await repository.TryAddRunAsync(next);
+
+        // Assert (the error still reaches the caller, but the failed run is not left pending in the shared context)
+        Assert.IsAssignableFrom<DbUpdateException>(exception);
+        Assert.Equal(EntityState.Detached, context.Entry(orphan).State);
+        Assert.Equal(0, orphan.BotRunId);
+        Assert.True(addedNext);
+        await using var check = _database.CreateContext(0);
+        var saved = Assert.Single(check.BotRuns.IgnoreQueryFilters().AsNoTracking().ToList());
+        Assert.Equal(bob, saved.UserId);
+    }
+
+    [Fact]
+    public async Task DeleteRunAsync_ShouldDetachTheRunAndRethrow_OnFailure_AndKeepTheContextUsable()
+    {
+        // Arrange (a run that is not in the database: the delete affects no row)
+        var alice = ReadyUser("alice@example.com");
+        var search = AddSearch(alice);
+        await using var context = _database.CreateContext(0);
+        var repository = new SaasBotQueueStoreRepository(context);
+        var missing = new BotRun { BotRunId = 12_345, UserId = alice, SearchPreferenceId = search, QueuedAt = NOW };
+        var next = new BotRun { UserId = alice, SearchPreferenceId = search, QueuedAt = NOW };
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => repository.DeleteRunAsync(missing));
+        var addedNext = await repository.TryAddRunAsync(next);
+
+        // Assert
+        Assert.IsAssignableFrom<DbUpdateException>(exception);
+        Assert.Equal(EntityState.Detached, context.Entry(missing).State);
+        Assert.True(addedNext);
     }
 
     [Fact]

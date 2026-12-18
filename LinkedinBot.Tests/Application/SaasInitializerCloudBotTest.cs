@@ -114,6 +114,100 @@ public class SaasInitializerCloudBotTest
         Assert.Equal(0, second.ServiceProvider.GetRequiredService<ICurrentUserAccessor>().UserId);
     }
 
+    [Fact]
+    public void CloudBotStorageOptions_ShouldRenewTheJobReservation_AndHoldTheUserLockThroughTheWholeRun()
+    {
+        // Arrange (defaults: 30 min per run)
+        var settings = new BotQueueSettings();
+
+        // Act
+        var options = SaasInitializer.CloudBotStorageOptions(settings);
+
+        // Assert
+        Assert.True(options.UseSlidingInvisibilityTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(36), options.InvisibilityTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(35), options.DistributedLockTimeout);
+        Assert.Equal("hangfire", options.SchemaName);
+        Assert.True(options.PrepareSchemaIfNecessary);
+    }
+
+    [Fact]
+    public void CloudBotStorageOptions_ShouldFollowTheConfiguredRunTimeoutAndSchema()
+    {
+        // Arrange
+        var settings = new BotQueueSettings { RunTimeoutMinutes = 60, HangfireSchema = "queue" };
+
+        // Act
+        var options = SaasInitializer.CloudBotStorageOptions(settings);
+
+        // Assert
+        Assert.Equal(TimeSpan.FromMinutes(65), options.DistributedLockTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(66), options.InvisibilityTimeout);
+        Assert.Equal("queue", options.SchemaName);
+    }
+
+    [Fact]
+    public void ValidateCloudBotStorageOptions_ShouldAccept_TheOptionsBuiltFromTheSettings()
+    {
+        // Arrange
+        var settings = new BotQueueSettings { RunTimeoutMinutes = 45 };
+        var options = SaasInitializer.CloudBotStorageOptions(settings);
+
+        // Act
+        var exception = Record.Exception(() => SaasInitializer.ValidateCloudBotStorageOptions(options, settings));
+
+        // Assert
+        Assert.Null(exception);
+    }
+
+    [Fact]
+    public void ValidateCloudBotStorageOptions_ShouldRefuse_WhenTheReservationIsNotRenewed()
+    {
+        // Arrange
+        var settings = new BotQueueSettings();
+        var options = SaasInitializer.CloudBotStorageOptions(settings);
+        options.UseSlidingInvisibilityTimeout = false;
+
+        // Act
+        var exception = Record.Exception(() => SaasInitializer.ValidateCloudBotStorageOptions(options, settings));
+
+        // Assert
+        var invalid = Assert.IsType<InvalidOperationException>(exception);
+        Assert.Contains("UseSlidingInvisibilityTimeout", invalid.Message);
+    }
+
+    [Fact]
+    public void ValidateCloudBotStorageOptions_ShouldRefuse_WhenTheUserLockEndsBeforeTheRunMargin()
+    {
+        // Arrange (the lock is one minute short of the run timeout + 5 min)
+        var settings = new BotQueueSettings { RunTimeoutMinutes = 30 };
+        var options = SaasInitializer.CloudBotStorageOptions(settings);
+        options.DistributedLockTimeout = TimeSpan.FromMinutes(34);
+
+        // Act
+        var exception = Record.Exception(() => SaasInitializer.ValidateCloudBotStorageOptions(options, settings));
+
+        // Assert
+        var invalid = Assert.IsType<InvalidOperationException>(exception);
+        Assert.Contains("DistributedLockTimeout", invalid.Message);
+    }
+
+    [Fact]
+    public void ValidateCloudBotStorageOptions_ShouldRefuse_WhenTheJobOfACrashedWorkerWouldComeBackBeforeItsUserLockExpires()
+    {
+        // Arrange
+        var settings = new BotQueueSettings();
+        var options = SaasInitializer.CloudBotStorageOptions(settings);
+        options.InvisibilityTimeout = settings.UserLockTimeout();
+
+        // Act
+        var exception = Record.Exception(() => SaasInitializer.ValidateCloudBotStorageOptions(options, settings));
+
+        // Assert
+        var invalid = Assert.IsType<InvalidOperationException>(exception);
+        Assert.Contains("storage InvisibilityTimeout", invalid.Message);
+    }
+
     [Theory]
     [InlineData("BotQueue:MaxAttempts", "0")]
     [InlineData("BotQueue:WorkerCount", "0")]

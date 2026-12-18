@@ -12,7 +12,10 @@ namespace LinkedinBot.Infra.Saas.Jobs;
 /// Hangfire job: one bot run of one user, in its own DI scope. It sets the run's user on the scope before touching any
 /// data, so every repository sees only that user's rows. Retries come from the global AutomaticRetry filter
 /// (BotQueue:MaxAttempts / RetryDelaysSeconds); after the last attempt the job stays in Hangfire's Failed list and the
-/// run is DeadLetter. A distributed lock per user guarantees a single run per user across all workers.
+/// run is DeadLetter. A distributed lock per user guarantees a single run per user across all workers. The guarantee
+/// holds because the lock lives <see cref="BotQueueSettings.UserLockTimeout"/> (BotQueue:RunTimeoutMinutes + 5 min,
+/// the storage's DistributedLockTimeout) and Hangfire keeps renewing the job's reservation while it runs (sliding
+/// invisibility timeout), so a long run is never handed to a second worker. See SaasInitializer.CloudBotStorageOptions.
 /// </summary>
 public class BotRunJob
 {
