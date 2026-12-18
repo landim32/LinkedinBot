@@ -1,6 +1,8 @@
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using FluentValidation;
+using Hangfire;
+using Hangfire.PostgreSql;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
@@ -12,6 +14,7 @@ using LinkedinBot.DTO.SearchPreferences;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.AppServices;
 using LinkedinBot.Infra.Saas.Data;
+using LinkedinBot.Infra.Saas.Jobs;
 using LinkedinBot.Infra.Saas.Repositories;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -81,10 +84,139 @@ public static class SaasInitializer
         services.AddScoped<IValidator<LinkedInCredentialsInfo>, LinkedInCredentialsInfoValidator>();
         services.AddScoped<ILinkedInSessionService, LinkedInSessionService>();
 
+        // Cloud bot (#9) as seen from the panel: pause switch and the user's runs.
+        services.AddScoped<IBotStateRepository, SaasBotStateRepository>();
+        services.AddScoped<IBotRunRepository, SaasBotRunRepository>();
+        services.AddScoped<IBotService, BotService>();
+
         services.AddHealthChecks().AddDbContextCheck<SaasDbContext>("database");
 
         return services;
     }
+
+    /// <summary>
+    /// Cloud bot queue (LinkedinBot.CloudWorker only; must run after <see cref="RegisterSaas"/>): <see cref="BotQueueSettings"/>
+    /// (validated here, fail fast), the dispatcher's cross-user store, the dispatcher and run services, the bot cycle,
+    /// the Hangfire jobs and client with Postgres storage (schema BotQueue:HangfireSchema of the SaaS database) and the
+    /// retry / dead-letter policy. The host only adds the Hangfire server (<c>AddHangfireServer</c>). Each job runs in its
+    /// own DI scope and sets its user on the scoped <see cref="ICurrentUserContext"/> registered by RegisterSaas.
+    /// </summary>
+    public static IServiceCollection RegisterCloudBot(this IServiceCollection services, IConfiguration configuration)
+    {
+        if (!services.Any(d => d.ServiceType == typeof(SaasDbContext)))
+            throw new InvalidOperationException("RegisterCloudBot() must be called after RegisterSaas().");
+
+        var section = configuration.GetSection(BotQueueSettings.SectionName);
+        var settings = section.Get<BotQueueSettings>() ?? new BotQueueSettings();
+        ValidateBotQueueSettings(settings);
+        services.Configure<BotQueueSettings>(section);
+
+        var connectionString = configuration
+            .GetSection(SaasDatabaseSettings.SectionName)
+            .GetValue<string>(nameof(SaasDatabaseSettings.ConnectionString));
+
+        services.AddScoped<IBotQueueStoreAppService, SaasBotQueueStoreRepository>();
+        services.AddScoped<IBotDispatchService, BotDispatchService>();
+        services.AddScoped<IBotRunService, BotRunService>();
+
+        // The bot cycle itself (browser + LinkedIn) comes with the browser isolation issue (#10).
+        services.AddScoped<ICloudBotRunAppService, CloudBotRunAppService>();
+
+        services.AddScoped<BotRunJob>();
+        services.AddScoped<DispatchDueSearchesJob>();
+        services.AddSingleton<IBotJobQueueAppService, HangfireBotJobQueueAppService>();
+
+        var storageOptions = CloudBotStorageOptions(settings);
+        ValidateCloudBotStorageOptions(storageOptions, settings);
+
+        services.AddHangfire(config => config
+            .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+            .UseSimpleAssemblyNameTypeSerializer()
+            .UseRecommendedSerializerSettings()
+            // Retries of bot runs; after the last one the job stays in "Failed" (dead-letter). The dispatcher job
+            // overrides it with its own [AutomaticRetry(Attempts = 0)].
+            .UseFilter(new AutomaticRetryAttribute
+            {
+                Attempts = settings.MaxAttempts - 1,
+                DelaysInSeconds = settings.RetryDelays(),
+                OnAttemptsExceeded = AttemptsExceededAction.Fail
+            })
+            .UsePostgreSqlStorage(
+                options => options.UseNpgsqlConnection(connectionString),
+                storageOptions));
+
+        return services;
+    }
+
+    /// <summary>
+    /// Hangfire's Postgres storage options for the bot queue. Two timeouts decide whether a user can ever have two
+    /// runs at the same time, so neither keeps the library default (30 min / 10 min):
+    /// <list type="bullet">
+    /// <item>The job reservation (<c>InvisibilityTimeout</c>) is sliding: the server renews it in the background while
+    /// the job runs, so a run of any length is not handed to a second worker. If the worker dies, the job comes back
+    /// only after the user lock it left behind has expired (<see cref="BotQueueSettings.JobInvisibilityTimeout"/>);
+    /// any sooner and the retries would be wasted on that lock. (The renewal does not work with
+    /// <c>IsLightweightServer</c>; the CloudWorker uses the full server.)</item>
+    /// <item>The per-user lock (<c>DistributedLockTimeout</c>) is <b>not</b> renewed: it expires that long after it was
+    /// taken, and whoever asks for it next removes it. It therefore has to outlive the longest run
+    /// (<see cref="BotQueueSettings.UserLockTimeout"/>). It is global to the storage, so it also applies to the
+    /// dispatcher's <c>[DisableConcurrentExecution]</c> lock.</item>
+    /// </list>
+    /// </summary>
+    public static PostgreSqlStorageOptions CloudBotStorageOptions(BotQueueSettings settings) => new()
+    {
+        SchemaName = settings.HangfireSchema,
+        PrepareSchemaIfNecessary = true,
+        UseSlidingInvisibilityTimeout = true,
+        InvisibilityTimeout = settings.JobInvisibilityTimeout(),
+        DistributedLockTimeout = settings.UserLockTimeout()
+    };
+
+    /// <summary>
+    /// Fail fast when the queue storage could run the same user twice: the job reservation must be renewed and
+    /// outlive the user lock, and the user lock must outlive the longest run (see <see cref="CloudBotStorageOptions"/>).
+    /// </summary>
+    public static void ValidateCloudBotStorageOptions(PostgreSqlStorageOptions options, BotQueueSettings settings)
+    {
+        if (!options.UseSlidingInvisibilityTimeout)
+            throw new InvalidOperationException(
+                "The bot queue storage needs UseSlidingInvisibilityTimeout = true, or a long run goes back to the queue and runs twice.");
+        if (options.InvisibilityTimeout < settings.JobInvisibilityTimeout())
+            throw new InvalidOperationException(
+                $"The bot queue storage InvisibilityTimeout must be at least {settings.JobInvisibilityTimeout().TotalMinutes:0} min " +
+                "(the user lock + margin), or the job of a crashed worker comes back while its user is still locked.");
+        if (options.DistributedLockTimeout < settings.UserLockTimeout())
+            throw new InvalidOperationException(
+                $"The bot queue storage DistributedLockTimeout must be at least BotQueue:RunTimeoutMinutes + {BotQueueSettings.USER_LOCK_MARGIN_MINUTES} minutes " +
+                $"({settings.UserLockTimeout().TotalMinutes:0} min), or the user lock expires while the run is still going.");
+    }
+
+    /// <summary>Fail fast on a BotQueue section that would break the queue.</summary>
+    public static void ValidateBotQueueSettings(BotQueueSettings settings)
+    {
+        if (settings.MaxAttempts < 1)
+            throw new InvalidOperationException("BotQueue:MaxAttempts must be at least 1.");
+        if (settings.WorkerCount < 1)
+            throw new InvalidOperationException("BotQueue:WorkerCount must be at least 1.");
+        if (settings.RetryDelaysSeconds.Any(d => d < 0))
+            throw new InvalidOperationException("BotQueue:RetryDelaysSeconds cannot be negative.");
+        if (settings.RunTimeoutMinutes < 1)
+            throw new InvalidOperationException("BotQueue:RunTimeoutMinutes must be at least 1.");
+        if (settings.MaxDispatchPerMinute < 1)
+            throw new InvalidOperationException("BotQueue:MaxDispatchPerMinute must be at least 1.");
+        if (string.IsNullOrWhiteSpace(settings.HangfireSchema) || settings.HangfireSchema == SaasDbContext.Schema)
+            throw new InvalidOperationException($"BotQueue:HangfireSchema is required and cannot be \"{SaasDbContext.Schema}\".");
+    }
+
+    /// <summary>
+    /// Registers (or updates) the recurring dispatcher, every minute. Idempotent: safe on every start of every
+    /// CloudWorker instance.
+    /// </summary>
+    public static void ScheduleCloudBotDispatcher(this IServiceProvider services) =>
+        services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<DispatchDueSearchesJob>(
+            DispatchDueSearchesJob.RECURRING_JOB_ID,
+            job => job.RunAsync(CancellationToken.None),
+            Cron.Minutely());
 
     /// <summary>
     /// Registers the account services of the API (skill dotnet-auth): <see cref="JwtSettings"/> (validated here, so

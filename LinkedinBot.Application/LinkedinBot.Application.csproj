@@ -13,6 +13,9 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.23" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="9.0.4" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="9.0.23" />
+    <!-- Cloud bot queue (#9): Hangfire client/DI and its Postgres storage (RegisterCloudBot). -->
+    <PackageReference Include="Hangfire.NetCore" Version="1.8.17" />
+    <PackageReference Include="Hangfire.PostgreSql" Version="1.20.10" />
   </ItemGroup>
 
   <ItemGroup>

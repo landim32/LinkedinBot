@@ -48,6 +48,8 @@ public class SaasDbContextTest
     [InlineData(typeof(UserResume), "resumes", "resume_id", "resumes_pkey")]
     [InlineData(typeof(LinkedInSession), "linkedin_sessions", "linkedin_session_id", "linkedin_sessions_pkey")]
     [InlineData(typeof(DataProtectionKey), "data_protection_keys", "data_protection_key_id", "data_protection_keys_pkey")]
+    [InlineData(typeof(BotState), "bot_states", "bot_state_id", "bot_states_pkey")]
+    [InlineData(typeof(BotRun), "bot_runs", "bot_run_id", "bot_runs_pkey")]
     public void Model_ShouldUseBigintIdentityPrimaryKeys(Type type, string table, string column, string constraint)
     {
         // Arrange
@@ -77,6 +79,9 @@ public class SaasDbContextTest
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_search_preference");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_resume");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_linkedin_session");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_bot_state");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_bot_run");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_search_preference_bot_run");
     }
 
     [Fact]
@@ -107,6 +112,8 @@ public class SaasDbContextTest
     [InlineData(typeof(SearchPreference), "search_preferences")]
     [InlineData(typeof(UserResume), "resumes")]
     [InlineData(typeof(LinkedInSession), "linkedin_sessions")]
+    [InlineData(typeof(BotState), "bot_states")]
+    [InlineData(typeof(BotRun), "bot_runs")]
     public void Model_ShouldHaveUserIdAndQueryFilterOnUserOwnedEntities(Type type, string table)
     {
         // Arrange
@@ -266,5 +273,47 @@ public class SaasDbContextTest
         Assert.Equal("ix_linkedin_sessions_user_id", index.GetDatabaseName());
         Assert.Equal(["encrypted_email", "encrypted_password", "encrypted_storage_state"], secretColumns.Order());
         Assert.Null(entity.FindProperty(nameof(LinkedInSession.IsEmpty)));
+    }
+
+    [Fact]
+    public void Model_ShouldStoreBotRunStatusAsIntegerDefaultingToQueued()
+    {
+        // Arrange
+        var status = BuildPostgresModel().FindEntityType(typeof(BotRun))!.FindProperty(nameof(BotRun.Status))!;
+
+        // Assert
+        Assert.Equal("integer", status.GetColumnType());
+        Assert.Equal(BotRunStatus.Queued, status.GetDefaultValue());
+        Assert.Equal(1, (int)BotRunStatus.Queued);
+        Assert.Equal(ValueGenerated.Never, status.ValueGenerated);
+        Assert.Null(BuildPostgresModel().FindEntityType(typeof(BotRun))!.FindProperty(nameof(BotRun.IsActive)));
+    }
+
+    [Fact]
+    public void Model_ShouldDefaultBotStatePausedToFalse_ButAlwaysSendTheValue()
+    {
+        // Arrange
+        var entity = BuildPostgresModel().FindEntityType(typeof(BotState))!;
+        var paused = entity.FindProperty(nameof(BotState.Paused))!;
+        var index = entity.GetIndexes().Single(i => i.Properties.Single().Name == nameof(BotState.UserId));
+
+        // Assert
+        Assert.Equal("boolean", paused.GetColumnType());
+        Assert.Equal(false, paused.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, paused.ValueGenerated);
+        Assert.True(index.IsUnique);
+    }
+
+    [Fact]
+    public void Model_ShouldAllowOneActiveBotRunPerUser()
+    {
+        // Arrange
+        var index = BuildPostgresModel().FindEntityType(typeof(BotRun))!.GetIndexes()
+            .Single(i => i.GetDatabaseName() == "ix_bot_runs_user_id_active");
+
+        // Assert
+        Assert.True(index.IsUnique);
+        Assert.Equal([nameof(BotRun.UserId)], index.Properties.Select(p => p.Name));
+        Assert.Equal("status IN (1, 2, 3)", index.GetFilter());
     }
 }
