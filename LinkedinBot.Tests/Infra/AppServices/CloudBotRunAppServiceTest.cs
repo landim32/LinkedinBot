@@ -23,6 +23,7 @@ public class CloudBotRunAppServiceTest : IDisposable
     private const long USER_ID = 5;
     private const long SEARCH_ID = 7;
     private const string STORAGE_STATE = "{\"cookies\":[{\"name\":\"li_at\"}]}";
+    private static readonly LinkedInSessionVersion SESSION_VERSION = new(3, new DateTime(2026, 12, 18, 10, 0, 0, DateTimeKind.Utc));
 
     private readonly Mock<ISearchPreferenceRepository> _searches = new();
     private readonly Mock<IResumeService> _resumes = new();
@@ -48,7 +49,10 @@ public class CloudBotRunAppServiceTest : IDisposable
         _resumes.Setup(r => r.GetAsync()).ReturnsAsync(new ResumeInfo { Markdown = "# CV" });
         _resumes.Setup(r => r.OpenFileAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new ResumeFile(new MemoryStream(Encoding.ASCII.GetBytes("%PDF-1.4 test")), "John Doe CV.pdf"));
+        _sessions.Setup(s => s.GetVersionAsync()).ReturnsAsync(SESSION_VERSION);
         _sessions.Setup(s => s.GetStorageStateAsync()).ReturnsAsync(STORAGE_STATE);
+        _sessions.Setup(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
         _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/feed/");
         _page.Setup(p => p.GotoAsync(It.IsAny<string>(), It.IsAny<PageGotoOptions?>())).ReturnsAsync((IResponse?)null);
@@ -114,15 +118,71 @@ public class CloudBotRunAppServiceTest : IDisposable
         // Act
         await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
 
+        // Assert: the cookies are kept against the session as it was when the run started
+        _sessions.Verify(s => s.TryRefreshStorageStateAsync(SESSION_VERSION, It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNeverCreateOrOverwriteTheSessionThroughTheUsersSaveMethods()
+    {
+        // Act
+        await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
         // Assert
-        _sessions.Verify(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);
+        _sessions.Verify(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+        _sessions.Verify(s => s.SaveCredentialsAsync(It.IsAny<LinkedInCredentialsInfo>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldTakeTheSessionVersionBeforeTheCookies()
+    {
+        // Arrange: if the user changes the session between the two reads, the version must be the older one
+        var order = new List<string>();
+        _sessions.Setup(s => s.GetVersionAsync()).Callback(() => order.Add("version")).ReturnsAsync(SESSION_VERSION);
+        _sessions.Setup(s => s.GetStorageStateAsync()).Callback(() => order.Add("cookies")).ReturnsAsync(STORAGE_STATE);
+        _sessions.Setup(s => s.GetCredentialsAsync()).Callback(() => order.Add("credentials")).ReturnsAsync((LinkedInCredentials?)null);
+
+        // Act
+        await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(["version", "cookies", "credentials"], order);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotChangeTheResult_WhenTheUserChangedTheSessionDuringTheRun()
+    {
+        // Arrange: the user disconnected or replaced the session, so the refreshed cookies are discarded
+        _sessions.Setup(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Null(result.SkipReason);
+        _browser.Verify(b => b.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotKeepCookies_WhenTheSessionDisappearedBeforeTheyWereRead()
+    {
+        // Arrange: the version read finds no session (the user disconnected right then)
+        _sessions.Setup(s => s.GetVersionAsync()).ReturnsAsync((LinkedInSessionVersion?)null);
+
+        // Act
+        var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        Assert.Null(result.SkipReason);
+        _sessions.Verify(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
     public async Task RunAsync_ShouldNotFail_WhenTheRefreshedSessionIsRejected()
     {
         // Arrange
-        _sessions.Setup(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+        _sessions.Setup(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new BadRequestException("The session has no li_at cookie."));
 
         // Act
@@ -230,7 +290,7 @@ public class CloudBotRunAppServiceTest : IDisposable
         // Assert: a failed attempt (retried by the queue), not a shutdown
         Assert.IsType<InvalidOperationException>(exception);
         _browser.Verify(b => b.DisposeAsync(), Times.Once);
-        _sessions.Verify(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+        _sessions.Verify(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -261,6 +321,6 @@ public class CloudBotRunAppServiceTest : IDisposable
 
         // Assert
         Assert.Equal(BotRun.REASON_LINKEDIN_LOGIN_FAILED, result.SkipReason);
-        _sessions.Verify(s => s.SaveStorageStateAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+        _sessions.Verify(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }
