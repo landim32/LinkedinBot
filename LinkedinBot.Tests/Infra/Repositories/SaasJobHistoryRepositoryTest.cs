@@ -21,7 +21,10 @@ public class SaasJobHistoryRepositoryTest : IDisposable
     public void Dispose() => _database.Dispose();
 
     private SaasJobHistoryRepository CreateRepository(long currentUserId) =>
-        new(_database.CreateContext(currentUserId), NullLogger<SaasJobHistoryRepository>.Instance);
+        CreateRepository(_database.CreateContext(currentUserId));
+
+    private static SaasJobHistoryRepository CreateRepository(LinkedinBot.Infra.Saas.Data.SaasDbContext context) =>
+        new(context, new SaasUserJobRepository(context), NullLogger<SaasJobHistoryRepository>.Instance);
 
     [Fact]
     public async Task SaveJobResultAsync_ShouldThrow_WhenThereIsNoCurrentUser()
@@ -70,11 +73,35 @@ public class SaasJobHistoryRepositoryTest : IDisposable
         Assert.All(history, h => Assert.Equal(nameof(ApplicationStatus.Applied), h.Status));
     }
 
+    [Fact]
+    public async Task SaveJobResultAsync_ShouldStoreTheFirstTransition_AndMapSkippedToManualPending()
+    {
+        // Arrange
+        var entry = NewEntry("https://jobs/1");
+        entry.Status = nameof(ApplicationStatus.Skipped);
+        entry.Reason = "Not Easy Apply";
+
+        // Act
+        await CreateRepository(_alice).SaveJobResultAsync(entry);
+
+        // Assert
+        await using var context = _database.CreateContext(_alice);
+        var job = context.UserJobs.Single();
+        var transition = context.JobStatusTransitions.Single();
+        Assert.Equal(JobStatus.ManualPending, job.Status);
+        Assert.Null(transition.FromStatus);
+        Assert.Equal(JobStatus.ManualPending, transition.ToStatus);
+        Assert.Equal("Not Easy Apply", transition.Reason);
+        Assert.Equal(job.UserJobId, transition.UserJobId);
+        Assert.Equal(nameof(ApplicationStatus.Skipped), (await CreateRepository(_alice).GetHistoryAsync()).Single().Status);
+    }
+
     [Theory]
-    [InlineData("Applied", ApplicationStatus.Applied)]
-    [InlineData("Incompatible", ApplicationStatus.Incompatible)]
-    [InlineData("failed", ApplicationStatus.Failed)]
-    public void ParseStatus_ShouldMapLocalBotStatusNames(string status, ApplicationStatus expected)
+    [InlineData("Applied", JobStatus.Applied)]
+    [InlineData("Incompatible", JobStatus.Incompatible)]
+    [InlineData("failed", JobStatus.Failed)]
+    [InlineData("Skipped", JobStatus.ManualPending)]
+    public void ParseStatus_ShouldMapLocalBotStatusNames(string status, JobStatus expected)
     {
         // Act
         var parsed = SaasJobHistoryRepository.ParseStatus(status);
@@ -87,6 +114,7 @@ public class SaasJobHistoryRepositoryTest : IDisposable
     [InlineData("")]
     [InlineData("Unknown")]
     [InlineData("42")]
+    [InlineData("1")]
     public void ParseStatus_ShouldThrow_WhenStatusIsUnknown(string status)
     {
         // Act
