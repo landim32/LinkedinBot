@@ -318,6 +318,171 @@ public class LinkedInSessionServiceTest
         _repository.Verify(r => r.UpdateAsync(It.IsAny<LinkedInSession>()), Times.Never);
     }
 
+    // ---- GetVersionAsync / TryRefreshStorageStateAsync: what a bot run uses to keep the refreshed cookies ----
+
+    private static readonly LinkedInSessionVersion RUN_VERSION = new(1, new DateTime(2026, 12, 18, 10, 0, 0, DateTimeKind.Utc));
+
+    private void RepositoryAnswersTryUpdate(bool answer, Action<LinkedInSessionVersion, string, DateTime?, int>? capture = null) =>
+        _repository.Setup(r => r.TryUpdateStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<int>()))
+            .Callback<LinkedInSessionVersion, string, DateTime?, int>((v, state, expires, count) => capture?.Invoke(v, state, expires, count))
+            .ReturnsAsync(answer);
+
+    [Fact]
+    public async Task GetVersionAsync_ShouldReturnNull_WithoutASession()
+    {
+        // Act
+        var version = await CreateSut().GetVersionAsync();
+
+        // Assert
+        Assert.Null(version);
+    }
+
+    [Fact]
+    public async Task GetVersionAsync_ShouldReturnTheRowAndItsLastChange()
+    {
+        // Arrange
+        StoredWithCredentials();
+        _stored!.LinkedInSessionId = 42;
+        _stored.UpdatedAt = RUN_VERSION.UpdatedAt;
+
+        // Act
+        var version = await CreateSut().GetVersionAsync();
+
+        // Assert
+        Assert.Equal(new LinkedInSessionVersion(42, RUN_VERSION.UpdatedAt), version);
+    }
+
+    [Fact]
+    public async Task GetVersionAsync_ShouldNotChange_WhenTheKeyRotatedAfterwards()
+    {
+        // Arrange: the run takes the version; then a read re-encrypts every field with the current key
+        StoredWithCredentials();
+        var protector = new Mock<IUserDataProtector>();
+        var requiresMigration = true;
+        protector.Setup(p => p.Unprotect(USER_ID, It.IsAny<string>(), It.IsAny<string>(), out requiresMigration)).Returns("plain");
+        protector.Setup(p => p.Protect(USER_ID, It.IsAny<string>(), "plain")).Returns<long, string, string>((_, purpose, _) => $"new:{purpose}");
+        var before = await CreateSut(protector.Object).GetVersionAsync();
+
+        // Act
+        await CreateSut(protector.Object).GetStorageStateAsync();
+        var after = await CreateSut(protector.Object).GetVersionAsync();
+
+        // Assert: the rotation is not a change by the user, so the run still keeps its cookies
+        _repository.Verify(r => r.UpdateAsync(_stored!), Times.Once);
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task TryRefreshStorageStateAsync_ShouldSendOnlyLinkedInData_Encrypted_WithTheRunsVersion()
+    {
+        // Arrange
+        StoredWithCredentials();
+        LinkedInSessionVersion? sentVersion = null;
+        string? sentState = null;
+        DateTime? sentExpiry = null;
+        var sentCount = 0;
+        RepositoryAnswersTryUpdate(true, (v, state, expires, count) => (sentVersion, sentState, sentExpiry, sentCount) = (v, state, expires, count));
+
+        // Act
+        var kept = await CreateSut().TryRefreshStorageStateAsync(RUN_VERSION, Body(StorageState()));
+
+        // Assert
+        Assert.True(kept);
+        Assert.Equal(RUN_VERSION, sentVersion);
+        Assert.DoesNotContain("AQEDAR", sentState);
+        Assert.Equal(2, sentCount);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(FUTURE).UtcDateTime, sentExpiry);
+        var json = JsonNode.Parse(_protector.Unprotect(USER_ID, LinkedInSessionService.PURPOSE_STORAGE_STATE, sentState!))!;
+        Assert.Equal(["li_at", "JSESSIONID"], json["cookies"]!.AsArray().Select(c => c!["name"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task TryRefreshStorageStateAsync_ShouldReturnFalse_AndNeverCreateOrOverwrite_WhenTheRepositoryRefuses()
+    {
+        // Arrange: the user disconnected, replaced or edited the session during the run
+        RepositoryAnswersTryUpdate(false);
+
+        // Act
+        var kept = await CreateSut().TryRefreshStorageStateAsync(RUN_VERSION, Body(StorageState()));
+
+        // Assert
+        Assert.False(kept);
+        _repository.Verify(r => r.InsertAsync(It.IsAny<LinkedInSession>()), Times.Never);
+        _repository.Verify(r => r.UpdateAsync(It.IsAny<LinkedInSession>()), Times.Never);
+        _repository.Verify(r => r.DeleteAsync(It.IsAny<LinkedInSession>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{ "cookies": [ { "name": "JSESSIONID", "value": "x", "domain": "www.linkedin.com", "path": "/", "expires": -1 } ] }""")]
+    public async Task TryRefreshStorageStateAsync_ShouldAnswerBadRequest_WithoutTheLoginCookie_AndNotWrite(string json)
+    {
+        // Act
+        var exception = await Record.ExceptionAsync(() => CreateSut().TryRefreshStorageStateAsync(RUN_VERSION, Body(json)));
+
+        // Assert
+        Assert.IsType<BadRequestException>(exception);
+        _repository.Verify(r => r.TryUpdateStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task TryRefreshStorageStateAsync_ShouldNotWrite_WhenTheLoginCookieAlreadyExpired()
+    {
+        // Act
+        var exception = await Record.ExceptionAsync(() => CreateSut().TryRefreshStorageStateAsync(
+            RUN_VERSION, Body(StorageState(expires: DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds()))));
+
+        // Assert
+        Assert.IsType<BadRequestException>(exception);
+        _repository.Verify(r => r.TryUpdateStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task TryRefreshStorageStateAsync_ShouldRequireACurrentUser()
+    {
+        // Act (a scope without a user)
+        var exception = await Record.ExceptionAsync(() =>
+            CreateSut(currentUser: new CurrentUserContext()).TryRefreshStorageStateAsync(RUN_VERSION, Body(StorageState())));
+
+        // Assert
+        Assert.IsType<UnauthorizedException>(exception);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TryRefreshStorageStateAsync_ShouldLogOnlyTheUserId_NeverTheSession(bool kept)
+    {
+        // Arrange
+        StoredWithCredentials("maria@example.com");
+        RepositoryAnswersTryUpdate(kept);
+        var logger = new CapturingLogger<LinkedInSessionService>();
+        var sut = new LinkedInSessionService(_repository.Object, _protector, _currentUser, new LinkedInCredentialsInfoValidator(), logger);
+
+        // Act
+        await sut.TryRefreshStorageStateAsync(RUN_VERSION, Body(StorageState()));
+
+        // Assert
+        var message = Assert.Single(logger.Messages);
+        Assert.Contains($"user {USER_ID}", message);
+        Assert.DoesNotContain("AQEDAR", message);
+        Assert.DoesNotContain("maria@example.com", message);
+        Assert.DoesNotContain("s3cret", message);
+        Assert.DoesNotContain("li_at", message);
+    }
+
+    private sealed class CapturingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
+
     [Theory]
     [InlineData("linkedin.com", true)]
     [InlineData("www.LinkedIn.com", true)]

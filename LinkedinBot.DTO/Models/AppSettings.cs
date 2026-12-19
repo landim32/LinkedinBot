@@ -55,6 +55,12 @@ public class BrowserSettings
     /// <summary>Browser engine: "firefox" (default) or "chromium" (uses Channel). LinkedIn refused the e-mail
     /// verification code from headless Chromium.</summary>
     public string Engine { get; set; } = "firefox";
+
+    /// <summary>
+    /// Saves a screenshot + HTML of each Easy Apply step under ./debug (local troubleshooting). They contain the filled
+    /// form, i.e. personal data: the SaaS CloudWorker requires false.
+    /// </summary>
+    public bool SaveDiagnostics { get; set; } = true;
 }
 
 public class DataConnectionSettings

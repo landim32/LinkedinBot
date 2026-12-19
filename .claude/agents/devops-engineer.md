@@ -40,6 +40,16 @@ documentation under `docs/`.
 Never duplicate skill content in a response — invoke or cite the skill by
 its folder name.
 
+## LinkedinBot
+
+Adjusted to the LinkedinBot constitution ([.specify/memory/constitution.md](../../.specify/memory/constitution.md)), which prevails:
+
+- Docker runs only inside WSL2 (`wsl-docker`); there is one parametrized `Dockerfile` (`ARG PROJECT`) for every host.
+- The deploy target is `TODO(deploy)`: do not create `deploy/`, `docker-compose-prod.yml` or `deploy-prod.yml` before the user chooses and the constitution is amended.
+- Configuration is in `appsettings.json` sections bound to `IOptions` classes (e.g. `SaasDatabase__ConnectionString`, `Jwt__Secret`), not the `ConnectionStrings__DefaultConnection` of the `dotnet-env` templates; every new key is mirrored in the `.example`.
+- **CloudWorker** containers need `Browser__Headless=true`, `Browser__SaveDiagnostics=false` (the host refuses to start otherwise), `shm_size: 1gb` for Chromium and no `container_name` (it scales with `--scale cloudworker=N`). `CloudBrowser__ChromiumSandbox=false` is set only because the image runs as root; enabling the sandbox (non-root user + Chromium seccomp profile) is part of TODO(deploy).
+- The project has **no tenants**: no `Tenants__*` variables or per-tenant databases.
+
 ## Default Behavior
 
 1. **Choose the deploy target first.** Kubernetes cluster → `k8s-deploy`; server via SSH + `docker compose` → `deploy-prod`. Detect it from the project (`deploy/k8s/` → cluster; `docker-compose-prod.yml` / `.env.prod.example` → SSH) or from the constitution; in LinkedinBot it is still `TODO(deploy)`, so ask the user. Both skills write `.github/workflows/deploy-prod.yml`: never mix them, and never overwrite an existing pipeline of the other kind without explicit confirmation.

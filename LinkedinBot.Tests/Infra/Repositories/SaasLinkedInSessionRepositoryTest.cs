@@ -1,5 +1,6 @@
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.DTO.Exceptions;
+using LinkedinBot.Infra.Saas.Data;
 using LinkedinBot.Infra.Saas.Repositories;
 
 namespace LinkedinBot.Tests.Infra.Repositories;
@@ -98,5 +99,209 @@ public class SaasLinkedInSessionRepositoryTest : IDisposable
         Assert.Equal("enc-password", updated.EncryptedPassword);
         await using var check = _database.CreateContext(alice);
         Assert.Null(await new SaasLinkedInSessionRepository(check).GetAsync());
+    }
+
+    // ---- TryUpdateStorageStateAsync: what a bot run does at the end (the run and the user are two DbContexts) ----
+
+    private static readonly DateTime LATER = DateTime.UtcNow.AddMinutes(10);
+
+    private async Task<long> AddUserWithSessionAsync(string email = "alice@example.com", bool withCredentials = true)
+    {
+        var userId = _database.AddUser(email);
+        var session = NewSession();
+        if (withCredentials)
+        {
+            session.EncryptedEmail = "enc-email";
+            session.EncryptedPassword = "enc-password";
+        }
+        await using var context = _database.CreateContext(userId);
+        await new SaasLinkedInSessionRepository(context).InsertAsync(session);
+        return userId;
+    }
+
+    /// <summary>What the run does first: reads the session (the context keeps tracking it) and takes its version.</summary>
+    private static async Task<LinkedInSessionVersion> StartRunAsync(SaasDbContext runContext)
+    {
+        var session = (await new SaasLinkedInSessionRepository(runContext).GetAsync())!;
+        return new LinkedInSessionVersion(session.LinkedInSessionId, session.UpdatedAt);
+    }
+
+    private async Task UserChangesAsync(long userId, Action<LinkedInSession> change)
+    {
+        await using var context = _database.CreateContext(userId);
+        var repository = new SaasLinkedInSessionRepository(context);
+        var session = (await repository.GetAsync())!;
+        change(session);
+        session.UpdatedAt = LATER;
+        await repository.UpdateAsync(session);
+    }
+
+    private async Task<LinkedInSession?> ReadAsync(long userId)
+    {
+        await using var context = _database.CreateContext(userId);
+        return await new SaasLinkedInSessionRepository(context).GetAsync();
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldKeepTheRefreshedCookies_WhenNothingChanged()
+    {
+        // Arrange
+        var alice = await AddUserWithSessionAsync();
+        var before = (await ReadAsync(alice))!;
+        var expires = DateTime.UtcNow.AddDays(20);
+        await using var runContext = _database.CreateContext(alice);
+        var version = await StartRunAsync(runContext);
+
+        // Act
+        var kept = await new SaasLinkedInSessionRepository(runContext).TryUpdateStorageStateAsync(version, "enc-new-state", expires, 7);
+
+        // Assert: only the cookies changed; the credentials and the creation date stay
+        Assert.True(kept);
+        var after = (await ReadAsync(alice))!;
+        Assert.Equal(before.LinkedInSessionId, after.LinkedInSessionId);
+        Assert.Equal("enc-new-state", after.EncryptedStorageState);
+        Assert.Equal(7, after.CookieCount);
+        Assert.Equal(expires, after.StorageStateExpiresAt);
+        Assert.Equal("enc-email", after.EncryptedEmail);
+        Assert.Equal("enc-password", after.EncryptedPassword);
+        Assert.Equal(before.CreatedAt, after.CreatedAt);
+        Assert.True(after.UpdatedAt >= before.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldNotRecreateTheSession_WhenTheUserDisconnected()
+    {
+        // Arrange
+        var alice = await AddUserWithSessionAsync();
+        await using var runContext = _database.CreateContext(alice);
+        var version = await StartRunAsync(runContext);
+        await using (var userContext = _database.CreateContext(alice))
+        {
+            var repository = new SaasLinkedInSessionRepository(userContext);
+            await repository.DeleteAsync((await repository.GetAsync())!);
+        }
+
+        // Act
+        var kept = await new SaasLinkedInSessionRepository(runContext).TryUpdateStorageStateAsync(version, "enc-old-cookies", null, 3);
+
+        // Assert
+        Assert.False(kept);
+        Assert.Null(await ReadAsync(alice));
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldKeepTheUsersNewSession_WhenTheUserSentOneDuringTheRun()
+    {
+        // Arrange
+        var alice = await AddUserWithSessionAsync();
+        await using var runContext = _database.CreateContext(alice);
+        var version = await StartRunAsync(runContext);
+        await UserChangesAsync(alice, s => { s.EncryptedStorageState = "enc-users-new-state"; s.CookieCount = 9; });
+
+        // Act
+        var kept = await new SaasLinkedInSessionRepository(runContext).TryUpdateStorageStateAsync(version, "enc-old-cookies", null, 3);
+
+        // Assert
+        Assert.False(kept);
+        var after = (await ReadAsync(alice))!;
+        Assert.Equal("enc-users-new-state", after.EncryptedStorageState);
+        Assert.Equal(9, after.CookieCount);
+        Assert.Equal(LATER, after.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldKeepTheReconnectedSession_WhenTheUserDisconnectedAndConnectedAgain()
+    {
+        // Arrange
+        var alice = await AddUserWithSessionAsync();
+        await using var runContext = _database.CreateContext(alice);
+        var version = await StartRunAsync(runContext);
+        await using (var userContext = _database.CreateContext(alice))
+        {
+            var repository = new SaasLinkedInSessionRepository(userContext);
+            await repository.DeleteAsync((await repository.GetAsync())!);
+        }
+        var reconnected = NewSession();
+        reconnected.EncryptedStorageState = "enc-reconnected";
+        await using (var userContext = _database.CreateContext(alice))
+            await new SaasLinkedInSessionRepository(userContext).InsertAsync(reconnected);
+
+        // Act
+        var kept = await new SaasLinkedInSessionRepository(runContext).TryUpdateStorageStateAsync(version, "enc-old-cookies", null, 3);
+
+        // Assert
+        Assert.False(kept);
+        var after = (await ReadAsync(alice))!;
+        Assert.Equal(reconnected.LinkedInSessionId, after.LinkedInSessionId);
+        Assert.Equal("enc-reconnected", after.EncryptedStorageState);
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldKeepTheNewCredentials_WhenTheUserChangedThemDuringTheRun()
+    {
+        // Arrange
+        var alice = await AddUserWithSessionAsync();
+        await using var runContext = _database.CreateContext(alice);
+        var version = await StartRunAsync(runContext);
+        await UserChangesAsync(alice, s => { s.EncryptedEmail = "enc-new-email"; s.EncryptedPassword = "enc-new-password"; });
+
+        // Act
+        var kept = await new SaasLinkedInSessionRepository(runContext).TryUpdateStorageStateAsync(version, "enc-old-cookies", null, 3);
+
+        // Assert: the cookies of the run are dropped and nothing the user saved is lost
+        Assert.False(kept);
+        var after = (await ReadAsync(alice))!;
+        Assert.Equal("enc-new-email", after.EncryptedEmail);
+        Assert.Equal("enc-new-password", after.EncryptedPassword);
+        Assert.Equal("enc-state", after.EncryptedStorageState);
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldNotBringBackCredentialsTheUserRemovedDuringTheRun()
+    {
+        // Arrange
+        var alice = await AddUserWithSessionAsync();
+        await using var runContext = _database.CreateContext(alice);
+        var version = await StartRunAsync(runContext);
+        await UserChangesAsync(alice, s => { s.EncryptedEmail = null; s.EncryptedPassword = null; });
+
+        // Act
+        var kept = await new SaasLinkedInSessionRepository(runContext).TryUpdateStorageStateAsync(version, "enc-old-cookies", null, 3);
+
+        // Assert
+        Assert.False(kept);
+        var after = (await ReadAsync(alice))!;
+        Assert.Null(after.EncryptedEmail);
+        Assert.Null(after.EncryptedPassword);
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldNotTouchAnotherUsersSession()
+    {
+        // Arrange
+        var alice = await AddUserWithSessionAsync("alice@example.com");
+        var bob = _database.AddUser("bob@example.com");
+        var aliceVersion = await StartRunAsync(_database.CreateContext(alice));
+
+        // Act: bob's run presents alice's version
+        await using var bobContext = _database.CreateContext(bob);
+        var kept = await new SaasLinkedInSessionRepository(bobContext).TryUpdateStorageStateAsync(aliceVersion, "enc-bobs-cookies", null, 1);
+
+        // Assert
+        Assert.False(kept);
+        Assert.Equal("enc-state", (await ReadAsync(alice))!.EncryptedStorageState);
+        Assert.Null(await ReadAsync(bob));
+    }
+
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldRequireACurrentUser()
+    {
+        // Act
+        await using var context = _database.CreateContext(0);
+        var exception = await Record.ExceptionAsync(() =>
+            new SaasLinkedInSessionRepository(context).TryUpdateStorageStateAsync(new LinkedInSessionVersion(1, DateTime.UtcNow), "enc", null, 1));
+
+        // Assert
+        Assert.IsType<UnauthorizedException>(exception);
     }
 }

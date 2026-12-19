@@ -8,7 +8,6 @@ public class JobAnalyzerService : IJobAnalyzerService
 {
     private readonly IChatGptService _chatGptService;
     private readonly ILogger<JobAnalyzerService> _logger;
-    private const double CompatibilityThreshold = 0.6;
 
     public JobAnalyzerService(IChatGptService chatGptService, ILogger<JobAnalyzerService> logger)
     {
@@ -16,13 +15,16 @@ public class JobAnalyzerService : IJobAnalyzerService
         _logger = logger;
     }
 
-    public async Task<(bool ShouldApply, CompatibilityResult Result)> EvaluateJobAsync(JobListing job)
+    public Task<(bool ShouldApply, CompatibilityResult Result)> EvaluateJobAsync(JobListing job) =>
+        EvaluateJobAsync(job, JobAnalyzerDefaults.COMPATIBILITY_THRESHOLD);
+
+    public async Task<(bool ShouldApply, CompatibilityResult Result)> EvaluateJobAsync(JobListing job, double compatibilityThreshold)
     {
         _logger.LogInformation("Evaluating job: {Title} at {Company}", job.Title, job.Company);
 
         var result = await _chatGptService.AnalyzeJobCompatibilityAsync(job);
 
-        var shouldApply = result.IsCompatible && result.ConfidenceScore >= CompatibilityThreshold;
+        var shouldApply = result.IsCompatible && result.ConfidenceScore >= compatibilityThreshold;
 
         // The AI reasoning and the matching skills describe the resume: they go to the job history, not to the
         // log (constitution, Princípio V).

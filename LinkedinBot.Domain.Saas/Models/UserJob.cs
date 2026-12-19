@@ -17,6 +17,12 @@ public class UserJob
     public const int AI_MESSAGE_MAX_LENGTH = 4000;
     public const int SKILLS_MAX_LENGTH = 4000;
 
+    // Reasons written by the cloud bot (shown by the panel): fixed messages, never an exception message.
+    public const string REASON_NOT_EASY_APPLY = "Not an Easy Apply job: external applications are sent by the user.";
+    public const string REASON_APPLY_FAILED = "The Easy Apply form could not be completed.";
+    public const string REASON_ERROR = "Unexpected error while processing the job.";
+    public const string REASON_AI_UNREADABLE = "The AI analysis could not be read.";
+
     public long UserJobId { get; set; }
     public long UserId { get; set; }
     public string JobUrl { get; set; } = string.Empty;
