@@ -95,6 +95,11 @@ public class CloudBotCycleAppService
                 if (await ProcessJobAsync(page, listing, job, search, cancellationToken))
                     applied++;
             }
+            catch (InvalidJobTransitionException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A bug, not a failure of the job: it keeps its status and attempts (#48).
+                _logger.LogError(ex, "Invalid status change of job {UserJobId}: {From} → {To}.", ex.UserJobId, ex.From, ex.To);
+            }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
             {
                 // One bad job must not fail the whole run (same as the local Worker). The detail stays in the log;
@@ -165,7 +170,7 @@ public class CloudBotCycleAppService
                 await _tracking.RecordApplicationAsync(job, true);
                 return;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not InvalidJobTransitionException)
             {
                 if (attempt >= APPLICATION_RECORD_ATTEMPTS)
                 {

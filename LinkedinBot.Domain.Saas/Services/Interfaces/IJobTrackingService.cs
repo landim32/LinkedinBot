@@ -13,12 +13,15 @@ public interface IJobTrackingService
     Task<UserJob> TrackFoundAsync(JobListing listing, long searchPreferenceId);
 
     /// <summary>Found → Analyzed, with the analyzer's verdict for the search's threshold and the AI result.</summary>
+    /// <exception cref="InvalidJobTransitionException">The job is not Found.</exception>
     Task RecordAnalysisAsync(UserJob job, bool shouldApply, CompatibilityResult compatibility);
 
     /// <summary>Analyzed → the status of the routing decision (Incompatible, AutoApply or ManualPending).</summary>
+    /// <exception cref="InvalidJobTransitionException">The job is not Analyzed.</exception>
     Task RecordDecisionAsync(UserJob job, CloudJobDecision decision);
 
     /// <summary>AutoApply → Applied, or ManualPending when the bot could not complete the form (the user applies).</summary>
+    /// <exception cref="InvalidJobTransitionException">The job is not AutoApply.</exception>
     Task RecordApplicationAsync(UserJob job, bool applied);
 
     /// <summary>

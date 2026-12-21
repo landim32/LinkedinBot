@@ -71,7 +71,7 @@ public class JobTrackingService : IJobTrackingService
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(decision);
         if (job.Status != JobStatus.Analyzed)
-            throw new InvalidOperationException($"Job {job.UserJobId}: only an analyzed job is routed (status {job.Status}).");
+            throw new InvalidJobTransitionException(job.UserJobId, job.Status, decision.Status);
 
         return ChangeStatusAsync(job, decision.Status, decision.Reason, DateTime.UtcNow);
     }
@@ -80,7 +80,7 @@ public class JobTrackingService : IJobTrackingService
     {
         ArgumentNullException.ThrowIfNull(job);
         if (job.Status != JobStatus.AutoApply)
-            throw new InvalidOperationException($"Job {job.UserJobId}: only an AutoApply job is applied to (status {job.Status}).");
+            throw new InvalidJobTransitionException(job.UserJobId, job.Status, applied ? JobStatus.Applied : JobStatus.ManualPending);
 
         var now = DateTime.UtcNow;
         return applied
@@ -136,7 +136,7 @@ public class JobTrackingService : IJobTrackingService
     private static void EnsureCanTransition(UserJob job, JobStatus to)
     {
         if (!JobStatusFlow.CanTransition(job.Status, to))
-            throw new InvalidOperationException($"Job {job.UserJobId}: invalid status change {job.Status} → {to}.");
+            throw new InvalidJobTransitionException(job.UserJobId, job.Status, to);
     }
 
     private static string? ToJson(List<string>? values) =>

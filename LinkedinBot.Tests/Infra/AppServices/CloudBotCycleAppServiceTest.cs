@@ -1,11 +1,13 @@
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Services;
+using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Services.Interfaces;
 using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using LinkedinBot.Infra.Saas.AppServices;
 using LinkedinBot.Tests.Helpers;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Playwright;
 using Moq;
@@ -34,13 +36,13 @@ public class CloudBotCycleAppServiceTest
     }
 
     /// <summary>The cycle as resolved in a run scope: the run context configured with the user's settings.</summary>
-    private CloudBotCycleAppService CreateSut()
+    private CloudBotCycleAppService CreateSut(IJobTrackingService? tracking = null, ILogger<CloudBotCycleAppService>? logger = null)
     {
         var run = new CloudRunContext();
         run.Configure(_searchPreference, "# CV", _credentials, null, new CloudBrowserSettings { MaxApplicationsPerRun = _maxApplications });
         return new CloudBotCycleAppService(_auth.Object, _search.Object, _apply.Object, _analyzer.Object,
-            new CloudJobRoutingService(), new JobTrackingService(_jobs, NullLogger<JobTrackingService>.Instance),
-            run, NullLogger<CloudBotCycleAppService>.Instance)
+            new CloudJobRoutingService(), tracking ?? new JobTrackingService(_jobs, NullLogger<JobTrackingService>.Instance),
+            run, logger ?? NullLogger<CloudBotCycleAppService>.Instance)
         {
             Pause = (_, _) => TimeSpan.Zero,
             RetryDelay = _ => TimeSpan.Zero
@@ -357,6 +359,68 @@ public class CloudBotCycleAppServiceTest
         Assert.Equal(JobStatus.AutoApply, Stored(broken).Status);
         Assert.Equal(0, Stored(broken).ProcessingAttempts);
         Assert.Equal(JobStatus.Incompatible, Stored(next).Status);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldLogAnError_AndKeepTheAttempts_WhenAStatusChangeIsInvalid()
+    {
+        // Arrange
+        var bugged = Job(1);
+        var next = Job(2);
+        Found(bugged, next);
+        Analyzed(bugged, true);
+        Analyzed(next, false);
+        var logger = new Mock<ILogger<CloudBotCycleAppService>>();
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => CreateSut(BuggedFor(bugged), logger.Object)
+            .RunAsync(_page.Object, _searchPreference, CancellationToken.None));
+
+        // Assert
+        Assert.Null(exception);
+        Assert.Equal(JobStatus.Found, Stored(bugged).Status);
+        Assert.Equal(0, Stored(bugged).ProcessingAttempts);
+        Assert.Equal(JobStatus.Incompatible, Stored(next).Status);
+        logger.Verify(l => l.Log(LogLevel.Error, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+            It.IsAny<InvalidJobTransitionException>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNeverFailTheJob_WhenTheStatusChangeIsInvalidOnThreeRuns()
+    {
+        // Arrange
+        var bugged = Job(1);
+        Found(bugged);
+        Analyzed(bugged, true);
+        var tracking = BuggedFor(bugged);
+
+        // Act
+        for (var run = 0; run < UserJob.MAX_PROCESSING_ATTEMPTS; run++)
+            await CreateSut(tracking).RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(JobStatus.Found, Stored(bugged).Status);
+        Assert.Equal(0, Stored(bugged).ProcessingAttempts);
+    }
+
+    /// <summary>The real tracking service, with an invalid status change when the given job is analyzed.</summary>
+    private IJobTrackingService BuggedFor(JobListing bugged)
+    {
+        var real = new JobTrackingService(_jobs, NullLogger<JobTrackingService>.Instance);
+        var tracking = new Mock<IJobTrackingService>();
+        tracking.Setup(t => t.TrackFoundAsync(It.IsAny<JobListing>(), It.IsAny<long>()))
+            .Returns((JobListing listing, long searchId) => real.TrackFoundAsync(listing, searchId));
+        tracking.Setup(t => t.RecordAnalysisAsync(It.IsAny<UserJob>(), It.IsAny<bool>(), It.IsAny<CompatibilityResult>()))
+            .Returns((UserJob job, bool shouldApply, CompatibilityResult result) => job.JobUrl == bugged.JobUrl
+                ? Task.FromException(new InvalidJobTransitionException(job.UserJobId, job.Status, JobStatus.Applied))
+                : real.RecordAnalysisAsync(job, shouldApply, result));
+        tracking.Setup(t => t.RecordDecisionAsync(It.IsAny<UserJob>(), It.IsAny<CloudJobDecision>()))
+            .Returns((UserJob job, CloudJobDecision decision) => real.RecordDecisionAsync(job, decision));
+        tracking.Setup(t => t.RecordApplicationAsync(It.IsAny<UserJob>(), It.IsAny<bool>()))
+            .Returns((UserJob job, bool applied) => real.RecordApplicationAsync(job, applied));
+        tracking.Setup(t => t.RecordErrorAsync(It.IsAny<UserJob>()))
+            .Returns((UserJob job) => real.RecordErrorAsync(job));
+        return tracking.Object;
     }
 
     [Theory]

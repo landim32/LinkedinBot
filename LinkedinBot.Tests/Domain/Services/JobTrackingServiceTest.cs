@@ -134,8 +134,50 @@ public class JobTrackingServiceTest
             _sut.RecordDecisionAsync(job, new CloudJobDecision(CloudJobAction.Apply, JobStatus.AutoApply, UserJob.REASON_AUTO_APPLY)));
 
         // Assert
-        Assert.IsType<InvalidOperationException>(exception);
+        var invalid = Assert.IsType<InvalidJobTransitionException>(exception);
+        Assert.Equal((job.UserJobId, status, JobStatus.AutoApply), (invalid.UserJobId, invalid.From, invalid.To));
         Assert.Equal(status, job.Status);
+        Assert.Empty(_jobs.Transitions);
+    }
+
+    [Theory]
+    [InlineData(JobStatus.Analyzed, true, JobStatus.Applied)]
+    [InlineData(JobStatus.Found, false, JobStatus.ManualPending)]
+    public async Task RecordApplicationAsync_ShouldThrow_WhenTheJobIsNotInAutoApply(JobStatus status, bool applied, JobStatus to)
+    {
+        // Arrange
+        var job = JobIn(status, attempts: 1);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RecordApplicationAsync(job, applied));
+
+        // Assert
+        var invalid = Assert.IsType<InvalidJobTransitionException>(exception);
+        Assert.Equal((job.UserJobId, status, to), (invalid.UserJobId, invalid.From, invalid.To));
+        Assert.Equal(status, job.Status);
+        Assert.Equal(1, job.ProcessingAttempts);
+        Assert.Empty(_jobs.Transitions);
+    }
+
+    [Fact]
+    public async Task RecordAnalysisAsync_ShouldThrowWithoutJobData_WhenTheJobWasAlreadyAnalyzed()
+    {
+        // Arrange
+        var job = JobIn(JobStatus.Analyzed, attempts: 1);
+        job.Title = "Senior Developer";
+        job.Company = "ACME";
+        job.JobUrl = "https://www.linkedin.com/jobs/view/99/";
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RecordAnalysisAsync(job, true, Compatibility()));
+
+        // Assert
+        var invalid = Assert.IsType<InvalidJobTransitionException>(exception);
+        Assert.Equal((job.UserJobId, JobStatus.Analyzed, JobStatus.Analyzed), (invalid.UserJobId, invalid.From, invalid.To));
+        Assert.DoesNotContain(job.Title, invalid.Message);
+        Assert.DoesNotContain(job.Company, invalid.Message);
+        Assert.DoesNotContain("linkedin.com", invalid.Message);
+        Assert.Equal(1, job.ProcessingAttempts);
         Assert.Empty(_jobs.Transitions);
     }
 
