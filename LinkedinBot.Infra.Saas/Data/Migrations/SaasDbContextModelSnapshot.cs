@@ -127,6 +127,56 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                     b.ToTable("bot_states", "saas");
                 });
 
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.JobStatusTransition", b =>
+                {
+                    b.Property<long>("JobStatusTransitionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("job_status_transition_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("JobStatusTransitionId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<int?>("FromStatus")
+                        .HasColumnType("integer")
+                        .HasColumnName("from_status");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("reason");
+
+                    b.Property<double?>("Score")
+                        .HasColumnType("double precision")
+                        .HasColumnName("score");
+
+                    b.Property<int>("ToStatus")
+                        .HasColumnType("integer")
+                        .HasColumnName("to_status");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<long>("UserJobId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_job_id");
+
+                    b.HasKey("JobStatusTransitionId")
+                        .HasName("job_status_transitions_pkey");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_job_status_transitions_user_id");
+
+                    b.HasIndex("UserJobId", "CreatedAt")
+                        .HasDatabaseName("ix_job_status_transitions_user_job_id_created_at");
+
+                    b.ToTable("job_status_transitions", "saas");
+                });
+
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>
                 {
                     b.Property<long>("LinkedInSessionId")
@@ -326,7 +376,7 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasColumnType("character varying(4000)")
                         .HasColumnName("ai_message");
 
-                    b.Property<DateTime>("AnalyzedAt")
+                    b.Property<DateTime?>("AnalyzedAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("analyzed_at");
 
@@ -348,6 +398,10 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasMaxLength(20000)
                         .HasColumnType("character varying(20000)")
                         .HasColumnName("description");
+
+                    b.Property<DateTime>("FoundAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("found_at");
 
                     b.Property<string>("JobUrl")
                         .IsRequired()
@@ -371,13 +425,28 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasColumnType("character varying(4000)")
                         .HasColumnName("missing_requirements");
 
+                    b.Property<int>("ProcessingAttempts")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("processing_attempts");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("reason");
 
+                    b.Property<long?>("SearchPreferenceId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("search_preference_id");
+
+                    b.Property<bool>("ShouldApply")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("should_apply");
+
                     b.Property<int>("Status")
                         .HasColumnType("integer")
+                        .HasDefaultValue(1)
                         .HasColumnName("status");
 
                     b.Property<string>("Title")
@@ -386,6 +455,10 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("title");
 
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at");
+
                     b.Property<long>("UserId")
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
@@ -393,9 +466,15 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                     b.HasKey("UserJobId")
                         .HasName("user_jobs_pkey");
 
+                    b.HasIndex("SearchPreferenceId")
+                        .HasDatabaseName("ix_user_jobs_search_preference_id");
+
                     b.HasIndex("UserId", "JobUrl")
                         .IsUnique()
                         .HasDatabaseName("ix_user_jobs_user_id_job_url");
+
+                    b.HasIndex("UserId", "Status", "UpdatedAt")
+                        .HasDatabaseName("ix_user_jobs_user_id_status_updated_at");
 
                     b.ToTable("user_jobs", "saas");
                 });
@@ -519,6 +598,21 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasConstraintName("fk_user_bot_state");
                 });
 
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.JobStatusTransition", b =>
+                {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_job_status_transition");
+
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.UserJob", null)
+                        .WithMany()
+                        .HasForeignKey("UserJobId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_job_job_status_transition");
+                });
+
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>
                 {
                     b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
@@ -539,6 +633,11 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
 
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.UserJob", b =>
                 {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.SearchPreference", null)
+                        .WithMany()
+                        .HasForeignKey("SearchPreferenceId")
+                        .HasConstraintName("fk_search_preference_user_job");
+
                     b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")

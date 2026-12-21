@@ -5,21 +5,21 @@ using LinkedinBot.DTO.Models;
 namespace LinkedinBot.Domain.Saas.Services;
 
 /// <summary>
-/// Cloud routing: incompatible → dismissed; compatible Easy Apply → applied; compatible external → skipped, because
-/// external applications are never sent by the bot (the cloud has no human to send them).
+/// Cloud routing: incompatible → Incompatible (dismissed); compatible Easy Apply → AutoApply; compatible external →
+/// ManualPending, because external applications are never sent by the bot (the user sends them).
 /// </summary>
 public class CloudJobRoutingService : ICloudJobRoutingService
 {
-    public CloudJobDecision Decide(JobListing job, bool shouldApply, CompatibilityResult compatibility)
+    public CloudJobDecision Decide(JobListing listing, UserJob job)
     {
+        ArgumentNullException.ThrowIfNull(listing);
         ArgumentNullException.ThrowIfNull(job);
-        ArgumentNullException.ThrowIfNull(compatibility);
 
-        if (!shouldApply)
-            return new CloudJobDecision(CloudJobAction.Dismiss, ApplicationStatus.Incompatible, compatibility.Reasoning);
+        if (!job.ShouldApply)
+            return new CloudJobDecision(CloudJobAction.Dismiss, JobStatus.Incompatible, job.AiMessage);
 
-        return job.IsEasyApply
-            ? new CloudJobDecision(CloudJobAction.Apply)
-            : new CloudJobDecision(CloudJobAction.Skip, ApplicationStatus.Skipped, UserJob.REASON_NOT_EASY_APPLY);
+        return listing.IsEasyApply
+            ? new CloudJobDecision(CloudJobAction.Apply, JobStatus.AutoApply, UserJob.REASON_AUTO_APPLY)
+            : new CloudJobDecision(CloudJobAction.Skip, JobStatus.ManualPending, UserJob.REASON_NOT_EASY_APPLY);
     }
 }
