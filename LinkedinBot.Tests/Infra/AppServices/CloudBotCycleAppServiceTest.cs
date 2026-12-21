@@ -42,7 +42,8 @@ public class CloudBotCycleAppServiceTest
             new CloudJobRoutingService(), new JobTrackingService(_jobs, NullLogger<JobTrackingService>.Instance),
             run, NullLogger<CloudBotCycleAppService>.Instance)
         {
-            Pause = (_, _) => TimeSpan.Zero
+            Pause = (_, _) => TimeSpan.Zero,
+            RetryDelay = _ => TimeSpan.Zero
         };
     }
 
@@ -286,6 +287,76 @@ public class CloudBotCycleAppServiceTest
         // Assert: picked up again by the next run
         Assert.IsAssignableFrom<OperationCanceledException>(exception);
         Assert.Equal(JobStatus.AutoApply, Stored(job).Status);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldRecordTheApplication_WhenTheRunIsCancelledRightAfterASuccessfulApply()
+    {
+        // Arrange
+        using var closed = new CancellationTokenSource();
+        var job = Job(1);
+        Found(job);
+        Analyzed(job, true);
+        _apply.Setup(a => a.ApplyToJobAsync(_page.Object, job, null)).Callback(closed.Cancel).ReturnsAsync(true);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => CreateSut().RunAsync(_page.Object, _searchPreference, closed.Token));
+
+        // Assert: saved before the cancellation is honored, so no later run applies again
+        Assert.IsAssignableFrom<OperationCanceledException>(exception);
+        Assert.Equal(JobStatus.Applied, Stored(job).Status);
+        Assert.NotNull(Stored(job).AppliedAt);
+        Assert.Equal(JobStatus.Applied, _jobs.StatusesOf(job.JobUrl)[^1]);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldRetryRecordingTheApplication_WhenTheDatabaseFailsOnce()
+    {
+        // Arrange
+        var job = Job(1);
+        Found(job);
+        Analyzed(job, true);
+        _apply.Setup(a => a.ApplyToJobAsync(_page.Object, job, null)).Callback(() => _jobs.FailTimes = 1).ReturnsAsync(true);
+
+        // Act
+        await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(JobStatus.Applied, Stored(job).Status);
+        Assert.Equal(0, Stored(job).ProcessingAttempts);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldLogAndGoOn_WhenRecordingTheApplicationFailsEveryTime()
+    {
+        // Arrange
+        var broken = Job(1);
+        var next = Job(2);
+        Found(broken, next);
+        Analyzed(broken, true);
+        Analyzed(next, false);
+        var updatesBeforeRecording = 0;
+        var updatesAfterRecording = 0;
+        _apply.Setup(a => a.ApplyToJobAsync(_page.Object, broken, null))
+            .Callback(() =>
+            {
+                updatesBeforeRecording = _jobs.UpdateCalls;
+                _jobs.FailTimes = CloudBotCycleAppService.APPLICATION_RECORD_ATTEMPTS;
+            })
+            .ReturnsAsync(true);
+        _analyzer.Setup(a => a.EvaluateJobAsync(next, 0.75))
+            .Callback(() => updatesAfterRecording = _jobs.UpdateCalls)
+            .ReturnsAsync((false, new CompatibilityResult { ConfidenceScore = 0.1, Reasoning = "No." }));
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None));
+
+        // Assert: no attempt counted, and the run goes on
+        Assert.Null(exception);
+        Assert.Equal(CloudBotCycleAppService.APPLICATION_RECORD_ATTEMPTS, updatesAfterRecording - updatesBeforeRecording);
+        Assert.Equal(JobStatus.AutoApply, Stored(broken).Status);
+        Assert.Equal(0, Stored(broken).ProcessingAttempts);
+        Assert.Equal(JobStatus.Incompatible, Stored(next).Status);
     }
 
     [Theory]

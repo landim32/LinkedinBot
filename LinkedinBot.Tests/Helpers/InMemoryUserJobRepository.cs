@@ -8,6 +8,7 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
 {
     private long _nextJobId = 1;
     private long _nextTransitionId = 1;
+    private readonly Dictionary<long, Saved> _saved = [];
 
     public long UserId { get; init; } = 5;
     public List<UserJob> Jobs { get; } = [];
@@ -15,6 +16,12 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
 
     /// <summary>Makes the next writes throw (like a database failure).</summary>
     public Exception? FailWith { get; set; }
+
+    /// <summary>Makes only the next N writes throw (a short database failure).</summary>
+    public int FailTimes { get; set; }
+
+    /// <summary>Calls to <see cref="UpdateAsync"/>, failed ones included.</summary>
+    public int UpdateCalls { get; private set; }
 
     public Task<UserJob?> GetByIdAsync(long userJobId) => Task.FromResult(Jobs.FirstOrDefault(j => j.UserJobId == userJobId));
 
@@ -27,14 +34,28 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
         job.UserJobId = _nextJobId++;
         Jobs.Add(job);
         Add(job, firstTransition);
+        _saved[job.UserJobId] = Saved.From(job);
         return Task.CompletedTask;
     }
 
     public Task UpdateAsync(UserJob job, JobStatusTransition? transition = null)
     {
-        ThrowIfFailing();
+        UpdateCalls++;
+        try
+        {
+            ThrowIfFailing();
+        }
+        catch
+        {
+            // Like SaasUserJobRepository: a failed save restores the job to its last saved values.
+            if (_saved.TryGetValue(job.UserJobId, out var saved))
+                saved.RestoreTo(job);
+            throw;
+        }
+
         if (transition is not null)
             Add(job, transition);
+        _saved[job.UserJobId] = Saved.From(job);
         return Task.CompletedTask;
     }
 
@@ -67,5 +88,29 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
     {
         if (FailWith is not null)
             throw FailWith;
+        if (FailTimes > 0)
+        {
+            FailTimes--;
+            throw new InvalidOperationException("Simulated database failure.");
+        }
+    }
+
+    private sealed record Saved(JobStatus Status, string? Reason, DateTime UpdatedAt, DateTime? AppliedAt,
+        int ProcessingAttempts, bool ShouldApply, double? ConfidenceScore, DateTime? AnalyzedAt)
+    {
+        public static Saved From(UserJob job) => new(job.Status, job.Reason, job.UpdatedAt, job.AppliedAt,
+            job.ProcessingAttempts, job.ShouldApply, job.ConfidenceScore, job.AnalyzedAt);
+
+        public void RestoreTo(UserJob job)
+        {
+            job.Status = Status;
+            job.Reason = Reason;
+            job.UpdatedAt = UpdatedAt;
+            job.AppliedAt = AppliedAt;
+            job.ProcessingAttempts = ProcessingAttempts;
+            job.ShouldApply = ShouldApply;
+            job.ConfidenceScore = ConfidenceScore;
+            job.AnalyzedAt = AnalyzedAt;
+        }
     }
 }

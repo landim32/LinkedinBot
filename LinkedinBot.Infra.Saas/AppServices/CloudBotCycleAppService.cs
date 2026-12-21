@@ -32,6 +32,11 @@ public class CloudBotCycleAppService
     /// <summary>Pause between jobs (anti-automation pacing); tests set it to zero.</summary>
     internal Func<int, int, TimeSpan> Pause { get; set; } = (min, max) => TimeSpan.FromMilliseconds(Random.Shared.Next(min, max));
 
+    internal const int APPLICATION_RECORD_ATTEMPTS = 3;
+
+    /// <summary>Wait before recording a sent application again (1 s, 2 s); tests set it to zero.</summary>
+    internal Func<int, TimeSpan> RetryDelay { get; set; } = attempt => TimeSpan.FromSeconds(attempt);
+
     public CloudBotCycleAppService(
         ILinkedInAuthAppService auth,
         ILinkedInSearchAppService search,
@@ -129,12 +134,50 @@ public class CloudBotCycleAppService
         // No interactive prompt in the cloud: unrecognized forms are skipped (InteractivePrompt=false) and the job
         // becomes ManualPending (the user applies).
         var success = await _apply.ApplyToJobAsync(page, listing, null);
-        // A context closed in the middle of the form: leave the job in AutoApply for the next run.
-        cancellationToken.ThrowIfCancellationRequested();
-        await _tracking.RecordApplicationAsync(job, success);
+        if (success)
+        {
+            // A sent application cannot be taken back: save it before honoring a cancellation, or the next run
+            // would apply again (#47).
+            await RecordApplicationWithRetryAsync(job);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        else
+        {
+            // A context closed in the middle of the form: leave the job in AutoApply for the next run.
+            cancellationToken.ThrowIfCancellationRequested();
+            await _tracking.RecordApplicationAsync(job, false);
+        }
 
         await Task.Delay(Pause(3000, 7000), cancellationToken);
         return success;
+    }
+
+    /// <summary>
+    /// Saves a sent application, retrying a short database failure. After the last attempt it only logs: the job stays
+    /// AutoApply without counting an attempt, and the search skips it because LinkedIn shows it as already applied.
+    /// </summary>
+    private async Task RecordApplicationWithRetryAsync(UserJob job)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await _tracking.RecordApplicationAsync(job, true);
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (attempt >= APPLICATION_RECORD_ATTEMPTS)
+                {
+                    _logger.LogError(ex, "Could not record the application of job {UserJobId} after {Attempts} attempts.",
+                        job.UserJobId, attempt);
+                    return;
+                }
+
+                // Not the run's token: a cancelled run must still save the application.
+                await Task.Delay(RetryDelay(attempt), CancellationToken.None);
+            }
+        }
     }
 
     /// <summary>Never throws: a failure here (e.g. the database) must not end the run; the job is retried later.</summary>
