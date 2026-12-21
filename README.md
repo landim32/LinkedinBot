@@ -772,6 +772,35 @@ Every change is stored with its reason, the AI score and the date. A job the bot
 | `GET /api/jobs` | The user's jobs, most recently updated first. Query: `status` (one or more, comma separated, e.g. `ManualPending,AutoApply`), `searchPreferenceId`, `page` (1–10000), `pageSize` (1–100, default 20) → `{ items, total, page, pageSize }` |
 | `GET /api/jobs/{id}` | A job with its description and every status change (`fromStatus`, `toStatus`, `reason`, `score`, `createdAt`) |
 
+#### Rolling back the job status flow migration
+
+**This rollback is destructive.** The previous model only had `Applied`, `Skipped`, `Failed` and `Incompatible`, and it has no status history. Back up the two tables first:
+
+```bash
+pg_dump --table=saas.user_jobs --table=saas.job_status_transitions --file=jobs-backup.sql "<SaaS connection URI>"
+```
+
+Then stop the API and the CloudWorker and revert to the previous migration:
+
+```bash
+dotnet ef database update AddBotQueue --project LinkedinBot.Infra.Saas --startup-project LinkedinBot.Infra.Saas --context SaasDbContext \
+  --connection "<SaaS connection string>"
+```
+
+`--connection` is required: without it `dotnet ef` uses the fixed `localhost` connection string meant only for creating migrations.
+
+| Status | Comes back as |
+|---|---|
+| `Found` | `Skipped` |
+| `Analyzed` | `Skipped` |
+| `Incompatible` | `Incompatible` |
+| `AutoApply` | `Skipped` |
+| `ManualPending` | `Skipped` |
+| `Applied` | `Applied` |
+| `Failed` | `Failed` |
+
+Deleted: the whole `saas.job_status_transitions` table and the `found_at`, `processing_attempts`, `search_preference_id` and `should_apply` columns of `saas.user_jobs`. `analyzed_at` becomes required again (jobs never analyzed get their `found_at`).
+
 All require `Authorization: Bearer {token}`. Invalid query `400`; another user's job `404`. `reason` is a fixed message or the AI's reasoning, never error details.
 
 ```bash

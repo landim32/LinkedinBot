@@ -152,6 +152,8 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // DESTRUCTIVE: back up saas.user_jobs and saas.job_status_transitions first (README, "Rolling back the job
+            // status flow migration"). The transitions and the new columns are dropped.
             // Back to ApplicationStatus; the statuses the local bot does not know (Found, Analyzed, AutoApply) were not
             // decided yet and become Skipped. analyzed_at is required again.
             migrationBuilder.Sql("""
