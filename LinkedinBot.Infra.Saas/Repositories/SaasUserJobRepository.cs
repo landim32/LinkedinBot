@@ -53,7 +53,8 @@ public class SaasUserJobRepository : IUserJobRepository
         }
     }
 
-    public async Task UpdateAsync(UserJob job, JobStatusTransition? transition = null)
+    public async Task UpdateAsync(UserJob job, JobStatusTransition? transition = null,
+        IReadOnlyList<JobUnansweredQuestion>? questions = null)
     {
         if (job.UserId != RequireCurrentUser())
             throw new InvalidOperationException("A job can only be saved by its owner.");
@@ -70,15 +71,24 @@ public class SaasUserJobRepository : IUserJobRepository
             _context.JobStatusTransitions.Add(transition);
         }
 
+        foreach (var question in questions ?? [])
+        {
+            question.UserId = job.UserId;
+            question.UserJobId = job.UserJobId;
+            _context.JobUnansweredQuestions.Add(question);
+        }
+
         try
         {
-            // One SaveChanges: the job and its transition are written in the same transaction.
+            // One SaveChanges: the job, its transition and its questions are written in the same transaction.
             await _context.SaveChangesAsync();
         }
         catch
         {
             if (transition is not null)
                 Detach(transition);
+            foreach (var question in questions ?? [])
+                Detach(question);
             Restore(entry, wasTracked);
             throw;
         }
@@ -108,6 +118,12 @@ public class SaasUserJobRepository : IUserJobRepository
         _context.JobStatusTransitions.AsNoTracking()
             .Where(t => t.UserJobId == userJobId)
             .OrderBy(t => t.CreatedAt).ThenBy(t => t.JobStatusTransitionId)
+            .ToListAsync();
+
+    public Task<List<JobUnansweredQuestion>> ListUnansweredQuestionsAsync(long userJobId) =>
+        _context.JobUnansweredQuestions.AsNoTracking()
+            .Where(q => q.UserJobId == userJobId)
+            .OrderBy(q => q.Position)
             .ToListAsync();
 
     private long RequireCurrentUser()

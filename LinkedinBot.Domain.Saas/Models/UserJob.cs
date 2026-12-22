@@ -26,7 +26,14 @@ public class UserJob
     public const string REASON_AUTO_APPLY = "Compatible Easy Apply job: the bot will apply.";
     public const string REASON_NOT_EASY_APPLY = "Not an Easy Apply job: external applications are sent by the user.";
     public const string REASON_APPLIED = "Applied with Easy Apply.";
+    /// <summary>No longer written (each cause has its own reason); old jobs may still hold it.</summary>
     public const string REASON_APPLY_FAILED = "The bot could not complete the Easy Apply form: apply manually.";
+    public const string REASON_UNRECOGNIZED_STEP = "The bot did not recognize step {0} of the Easy Apply form: apply manually.";
+    public const string REASON_ANSWERS_REJECTED = "The Easy Apply form did not accept the bot's answers at step {0}: apply manually.";
+    public const string REASON_STEP_LIMIT = "The Easy Apply form has more steps than the bot's limit (stopped at step {0}): apply manually.";
+    public const string REASON_REPEATED_ERROR = "The bot could not complete the application after several technical errors: apply manually.";
+    public const string REASON_SUBMISSION_UNCONFIRMED = "The bot could not confirm that the application was sent: check it on LinkedIn before applying.";
+    public const string DRAFT_WARNING = "A draft may have been left on LinkedIn.";
     public const string REASON_ERROR = "Unexpected error while processing the job, on every attempt.";
     public const string REASON_AI_UNREADABLE = "The AI analysis could not be read.";
 
@@ -60,6 +67,15 @@ public class UserJob
 
     /// <summary>Runs that failed on this job so far (it goes to Failed at <see cref="MAX_PROCESSING_ATTEMPTS"/>).</summary>
     public int ProcessingAttempts { get; set; }
+
+    /// <summary>Why the job is waiting for the user; null when it never did (or did before codes existed).</summary>
+    public PendingReasonCode? PendingReasonCode { get; set; }
+
+    /// <summary>Easy Apply step where the bot stopped, starting at 1.</summary>
+    public int? PendingStep { get; set; }
+
+    /// <summary>A half-filled application may still be saved as a draft on LinkedIn.</summary>
+    public bool DiscardUnconfirmed { get; set; }
 
     public DateTime FoundAt { get; set; }
 

@@ -14,4 +14,5 @@ public enum CloudJobAction
 }
 
 /// <summary>Decision for one analyzed job: the action, the status it moves to and the reason to record.</summary>
-public record CloudJobDecision(CloudJobAction Action, JobStatus Status, string? Reason);
+public record CloudJobDecision(
+    CloudJobAction Action, JobStatus Status, string? Reason, PendingReasonCode? PendingReasonCode = null);

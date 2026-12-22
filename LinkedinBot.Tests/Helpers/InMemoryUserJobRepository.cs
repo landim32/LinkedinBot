@@ -13,6 +13,7 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
     public long UserId { get; init; } = 5;
     public List<UserJob> Jobs { get; } = [];
     public List<JobStatusTransition> Transitions { get; } = [];
+    public List<JobUnansweredQuestion> Questions { get; } = [];
 
     /// <summary>Makes the next writes throw (like a database failure).</summary>
     public Exception? FailWith { get; set; }
@@ -38,7 +39,8 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
         return Task.CompletedTask;
     }
 
-    public Task UpdateAsync(UserJob job, JobStatusTransition? transition = null)
+    public Task UpdateAsync(UserJob job, JobStatusTransition? transition = null,
+        IReadOnlyList<JobUnansweredQuestion>? questions = null)
     {
         UpdateCalls++;
         try
@@ -55,6 +57,12 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
 
         if (transition is not null)
             Add(job, transition);
+        foreach (var question in questions ?? [])
+        {
+            question.UserId = job.UserId;
+            question.UserJobId = job.UserJobId;
+            Questions.Add(question);
+        }
         _saved[job.UserJobId] = Saved.From(job);
         return Task.CompletedTask;
     }
@@ -69,6 +77,9 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
 
     public Task<List<JobStatusTransition>> ListTransitionsAsync(long userJobId) =>
         Task.FromResult(Transitions.Where(t => t.UserJobId == userJobId).ToList());
+
+    public Task<List<JobUnansweredQuestion>> ListUnansweredQuestionsAsync(long userJobId) =>
+        Task.FromResult(Questions.Where(q => q.UserJobId == userJobId).OrderBy(q => q.Position).ToList());
 
     public List<JobStatus> StatusesOf(string jobUrl)
     {
@@ -96,10 +107,12 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
     }
 
     private sealed record Saved(JobStatus Status, string? Reason, DateTime UpdatedAt, DateTime? AppliedAt,
-        int ProcessingAttempts, bool ShouldApply, double? ConfidenceScore, DateTime? AnalyzedAt)
+        int ProcessingAttempts, bool ShouldApply, double? ConfidenceScore, DateTime? AnalyzedAt,
+        PendingReasonCode? PendingReasonCode, int? PendingStep, bool DiscardUnconfirmed)
     {
         public static Saved From(UserJob job) => new(job.Status, job.Reason, job.UpdatedAt, job.AppliedAt,
-            job.ProcessingAttempts, job.ShouldApply, job.ConfidenceScore, job.AnalyzedAt);
+            job.ProcessingAttempts, job.ShouldApply, job.ConfidenceScore, job.AnalyzedAt,
+            job.PendingReasonCode, job.PendingStep, job.DiscardUnconfirmed);
 
         public void RestoreTo(UserJob job)
         {
@@ -111,6 +124,9 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
             job.ShouldApply = ShouldApply;
             job.ConfidenceScore = ConfidenceScore;
             job.AnalyzedAt = AnalyzedAt;
+            job.PendingReasonCode = PendingReasonCode;
+            job.PendingStep = PendingStep;
+            job.DiscardUnconfirmed = DiscardUnconfirmed;
         }
     }
 }

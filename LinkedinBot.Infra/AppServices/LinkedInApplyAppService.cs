@@ -36,11 +36,26 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         _logger = logger;
     }
 
-    public async Task<bool> ApplyToJobAsync(IPage page, JobListing job, Func<int, bool>? onUnrecognizedAction = null)
+    public async Task<bool> ApplyToJobAsync(IPage page, JobListing job, Func<int, bool>? onUnrecognizedAction = null) =>
+        (await RunApplyAsync(page, job, onUnrecognizedAction, detailed: false)).Outcome == EasyApplyOutcome.Applied;
+
+    public Task<EasyApplyResult> TryApplyAsync(IPage page, JobListing job) =>
+        RunApplyAsync(page, job, onUnrecognizedAction: null, detailed: true);
+
+    /// <summary>
+    /// The Easy Apply flow. <paramref name="detailed"/> (nobody watching) also checks that the submit was accepted,
+    /// reads the unanswered questions and confirms the discard; without it the behavior is the local bot's.
+    /// </summary>
+    private async Task<EasyApplyResult> RunApplyAsync(
+        IPage page, JobListing job, Func<int, bool>? onUnrecognizedAction, bool detailed)
     {
         StartDiagnostics(job);
         _resumeUploaded = false;
         _retriedQuestions.Clear();
+
+        var modalOpened = false;
+        var submitting = false;
+        var step = 0;
 
         try
         {
@@ -49,7 +64,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             if (!await ClickEasyApplyButtonAsync(page))
             {
                 _logger.LogWarning("Could not find Easy Apply button for: {Title}", job.Title);
-                return false;
+                return TechnicalError(discardConfirmed: true);
             }
 
             // Handle safety reminder dialog if it appears
@@ -63,9 +78,10 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 Timeout = 10000
             });
 
+            modalOpened = true;
             _logger.LogInformation("Easy Apply modal opened for: {Title}", job.Title);
 
-            for (var step = 0; step < _maxFormSteps; step++)
+            for (step = 0; step < _maxFormSteps; step++)
             {
                 _logger.LogInformation("=== Form step {Step}/{Max} ===", step + 1, _maxFormSteps);
 
@@ -88,10 +104,20 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 {
                     case FormAction.Submit:
                         _logger.LogInformation("Submitting application for: {Title}", job.Title);
+                        submitting = true;
                         await ClickButtonByTextAsync(modal, Selectors.SubmitButtonText);
                         await Task.Delay(2000);
+
+                        // Still on the form with validation errors: nothing was sent.
+                        if (detailed && await modal.IsVisibleAsync() && (await GetValidationErrorsAsync(modal)).Count > 0)
+                        {
+                            submitting = false;
+                            _logger.LogWarning("The form refused the submission at step {Step}.", step + 1);
+                            return await GiveUpAsync(page, modal, EasyApplyOutcome.AnswersRejected, step + 1, detailed);
+                        }
+
                         await DismissSuccessDialogAsync(page);
-                        return true;
+                        return new EasyApplyResult(EasyApplyOutcome.Applied);
 
                     case FormAction.Review:
                     case FormAction.Next:
@@ -115,8 +141,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                                 await SaveDiagnosticAsync(page, $"step{step + 1}-stuck");
                                 _logger.LogError("Could not resolve validation errors ({Errors}). Aborting application.",
                                     string.Join("; ", await GetValidationErrorsAsync(modal)));
-                                await DismissModalAsync(page, modal);
-                                return false;
+                                return await GiveUpAsync(page, modal, EasyApplyOutcome.AnswersRejected, step + 1, detailed);
                             }
                         }
                         break;
@@ -140,8 +165,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                         }
 
                         // No callback — dismiss and fail
-                        await DismissModalAsync(page, modal);
-                        return false;
+                        return await GiveUpAsync(page, modal, EasyApplyOutcome.UnrecognizedStep, step + 1, detailed);
                 }
             }
 
@@ -170,10 +194,11 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                         {
                             case FormAction.Submit:
                                 _logger.LogInformation("Submitting application for: {Title}", job.Title);
+                                submitting = true;
                                 await ClickButtonByTextAsync(modal, Selectors.SubmitButtonText);
                                 await Task.Delay(2000);
                                 await DismissSuccessDialogAsync(page);
-                                return true;
+                                return new EasyApplyResult(EasyApplyOutcome.Applied);
 
                             case FormAction.Review:
                                 _logger.LogInformation("Clicking Review...");
@@ -208,8 +233,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
 
             _logger.LogWarning("Aborting application after max steps.");
-            await DismissModalAsync(page, modal);
-            return false;
+            return await GiveUpAsync(page, modal, EasyApplyOutcome.StepLimitReached, _maxFormSteps, detailed);
         }
         catch (OperationCanceledException)
         {
@@ -220,19 +244,38 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             _logger.LogError(ex, "Error during Easy Apply for: {Title}", job.Title);
             await SaveDiagnosticAsync(page, "error");
 
+            // No form ever opened: there is nothing to discard.
+            var discarded = !modalOpened;
             try
             {
                 var modal = page.Locator(Selectors.ModalDialog).First;
                 if (await modal.IsVisibleAsync())
-                    await DismissModalAsync(page, modal);
+                    discarded = await DismissModalAsync(page, modal, confirm: detailed);
             }
             catch
             {
                 // Ignore cleanup errors
             }
 
-            return false;
+            return submitting
+                ? new EasyApplyResult(EasyApplyOutcome.SubmissionUnconfirmed) { Step = step + 1 }
+                : TechnicalError(discarded);
         }
+    }
+
+    private static EasyApplyResult TechnicalError(bool discardConfirmed) =>
+        new(EasyApplyOutcome.TechnicalError) { DiscardConfirmed = discardConfirmed };
+
+    /// <summary>Reads what is missing (before closing the form) and discards the half-filled application.</summary>
+    private async Task<EasyApplyResult> GiveUpAsync(
+        IPage page, ILocator modal, EasyApplyOutcome outcome, int step, bool detailed)
+    {
+        IReadOnlyList<FormQuestion> questions = detailed ? await EasyApplyFormReader.ReadAsync(modal) : [];
+        if (detailed)
+            _logger.LogInformation("Gave up at step {Step} with {Count} unanswered question(s).", step, questions.Count);
+
+        var discarded = await DismissModalAsync(page, modal, confirm: detailed);
+        return new EasyApplyResult(outcome) { Step = step, Questions = questions, DiscardConfirmed = discarded };
     }
 
     // ---------- Diagnostics: saves screenshot + HTML + page info per Easy Apply step under ./debug ----------
@@ -519,7 +562,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
     }
 
-    private static bool IsPlaceholderOption(string text)
+    internal static bool IsPlaceholderOption(string text)
     {
         var normalized = text.Trim().ToLowerInvariant();
         return string.IsNullOrWhiteSpace(normalized)
@@ -555,36 +598,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
                 if (await fieldset.Locator(Selectors.FormRadioChecked).CountAsync() > 0)
                     continue;
 
-                // Legacy layout: question in <legend>, option text in <label>.
-                // New layout (2026): question in a <p> before the fieldset (and in each radio's aria-label),
-                // empty <label>s, option text in a <p> next to each radio.
-                var groupJson = await fieldset.EvaluateAsync<string>(@"(fs, sel) => {
-                    const text = el => (el?.innerText ?? '').trim();
-                    let question = text(fs.querySelector(sel.legacyQuestion));
-                    if (!question) {
-                        let prev = fs.previousElementSibling;
-                        while (prev && !text(prev)) prev = prev.previousElementSibling;
-                        question = text(prev);
-                    }
-                    const radios = [...fs.querySelectorAll(sel.radio)];
-                    if (!question && radios.length) question = (radios[0].getAttribute('aria-label') ?? '').trim();
-                    const options = radios.map(r => {
-                        const label = r.id ? fs.querySelector(sel.labelFor.replace('{0}', CSS.escape(r.id))) : null;
-                        let t = text(label);
-                        // Walk up until the container holds the option text (but not the other options).
-                        let el = r.parentElement;
-                        while (!t && el && el !== fs) {
-                            if (el.querySelectorAll(sel.radio).length > 1) break;
-                            t = text(el);
-                            el = el.parentElement;
-                        }
-                        return t;
-                    });
-                    return JSON.stringify({ question, options });
-                }", new { radio = Selectors.FormRadioInput, legacyQuestion = Selectors.FormRadioLegacyQuestion, labelFor = Selectors.LabelForFormat });
-                // Returned as JSON: Playwright cannot bind the result to a private nested type.
-                var group = System.Text.Json.JsonSerializer.Deserialize<RadioGroupInfo>(groupJson,
-                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new RadioGroupInfo();
+                var group = await ReadRadioGroupAsync(fieldset);
 
                 var questionText = group.Question?.Trim().TrimEnd('*').Trim() ?? "";
                 var labelTexts = group.Options ?? new List<string>();
@@ -614,6 +628,42 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
     }
 
+    /// <summary>Question and option texts of a radio group, in both layouts.</summary>
+    internal static async Task<RadioGroupInfo> ReadRadioGroupAsync(ILocator fieldset)
+    {
+        // Legacy layout: question in <legend>, option text in <label>.
+        // New layout (2026): question in a <p> before the fieldset (and in each radio's aria-label),
+        // empty <label>s, option text in a <p> next to each radio.
+        var groupJson = await fieldset.EvaluateAsync<string>(@"(fs, sel) => {
+            const text = el => (el?.innerText ?? '').trim();
+            let question = text(fs.querySelector(sel.legacyQuestion));
+            if (!question) {
+                let prev = fs.previousElementSibling;
+                while (prev && !text(prev)) prev = prev.previousElementSibling;
+                question = text(prev);
+            }
+            const radios = [...fs.querySelectorAll(sel.radio)];
+            if (!question && radios.length) question = (radios[0].getAttribute('aria-label') ?? '').trim();
+            const options = radios.map(r => {
+                const label = r.id ? fs.querySelector(sel.labelFor.replace('{0}', CSS.escape(r.id))) : null;
+                let t = text(label);
+                // Walk up until the container holds the option text (but not the other options).
+                let el = r.parentElement;
+                while (!t && el && el !== fs) {
+                    if (el.querySelectorAll(sel.radio).length > 1) break;
+                    t = text(el);
+                    el = el.parentElement;
+                }
+                return t;
+            });
+            return JSON.stringify({ question, options });
+        }", new { radio = Selectors.FormRadioInput, legacyQuestion = Selectors.FormRadioLegacyQuestion, labelFor = Selectors.LabelForFormat });
+        // Returned as JSON: Playwright cannot bind the result to a private nested type.
+        var group = System.Text.Json.JsonSerializer.Deserialize<RadioGroupInfo>(groupJson,
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new RadioGroupInfo();
+        return group;
+    }
+
     private static async Task<bool> SelectRadioAsync(ILocator fieldset, ILocator radio)
     {
         // New layout: the real <input> is visually hidden (outside the viewport) and the visible circle is its
@@ -635,7 +685,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         return await radio.IsCheckedAsync();
     }
 
-    private sealed class RadioGroupInfo
+    internal sealed class RadioGroupInfo
     {
         public string? Question { get; set; }
         public List<string>? Options { get; set; }
@@ -787,7 +837,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         return texts.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToList();
     }
 
-    private static async Task<bool> IsFieldInvalidAsync(ILocator input)
+    internal static async Task<bool> IsFieldInvalidAsync(ILocator input)
     {
         // New layout: the error is in the field's helper text (aria-describedby); legacy: aria-invalid.
         return await input.EvaluateAsync<bool>(@"(el, sel) => {
@@ -869,7 +919,11 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
     }
 
-    private async Task DismissModalAsync(IPage page, ILocator modal)
+    /// <summary>
+    /// Closes the form and discards the application. With <paramref name="confirm"/>, true only when "Descartar" was
+    /// clicked and no dialog stayed open; anything else may have left a draft.
+    /// </summary>
+    private async Task<bool> DismissModalAsync(IPage page, ILocator modal, bool confirm)
     {
         try
         {
@@ -895,15 +949,24 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             {
                 await discardButton.First.ClickAsync();
                 _logger.LogInformation("Discarded in-progress application");
+
+                if (!confirm)
+                    return false;
+
+                await page.Locator(Selectors.ModalDialog).First.WaitForAsync(
+                    new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 3000 });
+                return true;
             }
         }
         catch (Exception ex)
         {
             _logger.LogInformation(ex, "Error dismissing modal");
         }
+
+        return false;
     }
 
-    private static async Task<string> GetLabelForInputAsync(ILocator modal, ILocator input)
+    internal static async Task<string> GetLabelForInputAsync(ILocator modal, ILocator input)
     {
         try
         {

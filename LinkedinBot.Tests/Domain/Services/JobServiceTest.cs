@@ -3,6 +3,7 @@ using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.Domain.Saas.Validators;
 using LinkedinBot.DTO.Exceptions;
 using LinkedinBot.DTO.Jobs;
+using LinkedinBot.DTO.Models;
 using LinkedinBot.Tests.Helpers;
 
 namespace LinkedinBot.Tests.Domain.Services;
@@ -112,5 +113,45 @@ public class JobServiceTest
 
         // Assert
         Assert.IsType<NotFoundException>(exception);
+    }
+
+    [Fact]
+    public async Task GetAsync_ShouldReturnThePendingCauseAndTheQuestionsInFormOrder()
+    {
+        // Arrange
+        var job = Add(1, JobStatus.ManualPending);
+        job.PendingReasonCode = PendingReasonCode.AnswersRejected;
+        job.PendingStep = 3;
+        job.DiscardUnconfirmed = true;
+        _jobs.Questions.Add(new JobUnansweredQuestion { UserJobId = 1, Position = 2, Question = "Hybrid?", FieldType = FormFieldType.SingleChoice, Options = "[\"Yes\",\"No\"]" });
+        _jobs.Questions.Add(new JobUnansweredQuestion { UserJobId = 1, Position = 1, Question = "Years?", FieldType = FormFieldType.Number });
+
+        // Act
+        var detail = await _sut.GetAsync(1);
+        var item = Assert.Single((await _sut.ListAsync(new JobQueryInfo())).Items);
+
+        // Assert
+        Assert.Equal(("AnswersRejected", 3, true), (detail.PendingReasonCode, detail.PendingStep, detail.DiscardUnconfirmed));
+        Assert.Equal(("AnswersRejected", 3, true), (item.PendingReasonCode, item.PendingStep, item.DiscardUnconfirmed));
+        Assert.Equal(["Years?", "Hybrid?"], detail.UnansweredQuestions.Select(q => q.Question));
+        Assert.Equal(["Number", "SingleChoice"], detail.UnansweredQuestions.Select(q => q.FieldType));
+        Assert.Empty(detail.UnansweredQuestions[0].Options);
+        Assert.Equal(["Yes", "No"], detail.UnansweredQuestions[1].Options);
+    }
+
+    [Fact]
+    public async Task GetAsync_ShouldOpenAnOldPendingJob_WithoutCodeOrQuestions()
+    {
+        // Arrange
+        Add(1, JobStatus.ManualPending);
+
+        // Act
+        var detail = await _sut.GetAsync(1);
+
+        // Assert
+        Assert.Null(detail.PendingReasonCode);
+        Assert.Null(detail.PendingStep);
+        Assert.False(detail.DiscardUnconfirmed);
+        Assert.Empty(detail.UnansweredQuestions);
     }
 }

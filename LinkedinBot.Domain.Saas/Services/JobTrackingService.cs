@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
@@ -73,24 +75,46 @@ public class JobTrackingService : IJobTrackingService
         if (job.Status != JobStatus.Analyzed)
             throw new InvalidJobTransitionException(job.UserJobId, job.Status, decision.Status);
 
-        return ChangeStatusAsync(job, decision.Status, decision.Reason, DateTime.UtcNow);
+        return ChangeStatusAsync(job, decision.Status, decision.Reason, DateTime.UtcNow,
+            j => j.PendingReasonCode = decision.PendingReasonCode);
     }
 
-    public Task RecordApplicationAsync(UserJob job, bool applied)
+    public Task RecordApplicationAsync(UserJob job, EasyApplyResult result)
     {
         ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(result);
+        var applied = result.Outcome == EasyApplyOutcome.Applied;
         if (job.Status != JobStatus.AutoApply)
             throw new InvalidJobTransitionException(job.UserJobId, job.Status, applied ? JobStatus.Applied : JobStatus.ManualPending);
 
         var now = DateTime.UtcNow;
-        return applied
-            ? ChangeStatusAsync(job, JobStatus.Applied, UserJob.REASON_APPLIED, now, j => j.AppliedAt = now)
-            : ChangeStatusAsync(job, JobStatus.ManualPending, UserJob.REASON_APPLY_FAILED, now);
+        return result.Outcome switch
+        {
+            EasyApplyOutcome.Applied =>
+                ChangeStatusAsync(job, JobStatus.Applied, UserJob.REASON_APPLIED, now, j => j.AppliedAt = now),
+            EasyApplyOutcome.TechnicalError => RecordErrorAsync(job, discardUnconfirmed: !result.DiscardConfirmed),
+            // The reason already asks the user to check LinkedIn: no draft warning.
+            EasyApplyOutcome.SubmissionUnconfirmed => ChangeStatusAsync(job, JobStatus.ManualPending,
+                UserJob.REASON_SUBMISSION_UNCONFIRMED, now,
+                j => j.PendingReasonCode = PendingReasonCode.SubmissionUnconfirmed),
+            EasyApplyOutcome.UnrecognizedStep => GiveUpAsync(job, result,
+                PendingReasonCode.UnrecognizedStep, UserJob.REASON_UNRECOGNIZED_STEP, now),
+            EasyApplyOutcome.AnswersRejected => GiveUpAsync(job, result,
+                PendingReasonCode.AnswersRejected, UserJob.REASON_ANSWERS_REJECTED, now),
+            EasyApplyOutcome.StepLimitReached => GiveUpAsync(job, result,
+                PendingReasonCode.StepLimitReached, UserJob.REASON_STEP_LIMIT, now),
+            _ => throw new ArgumentOutOfRangeException(nameof(result), result.Outcome, "Unknown Easy Apply outcome.")
+        };
     }
 
-    public async Task RecordErrorAsync(UserJob job)
+    public Task RecordErrorAsync(UserJob job)
     {
         ArgumentNullException.ThrowIfNull(job);
+        return RecordErrorAsync(job, discardUnconfirmed: false);
+    }
+
+    private async Task RecordErrorAsync(UserJob job, bool discardUnconfirmed)
+    {
         if (!JobStatusFlow.NeedsBot(job.Status))
             return; // already decided (e.g. the error came after the status was saved)
 
@@ -98,7 +122,20 @@ public class JobTrackingService : IJobTrackingService
         var attempts = job.ProcessingAttempts + 1;
         if (attempts >= UserJob.MAX_PROCESSING_ATTEMPTS)
         {
-            await ChangeStatusAsync(job, JobStatus.Failed, UserJob.REASON_ERROR, now, j => j.ProcessingAttempts = attempts);
+            if (job.Status != JobStatus.AutoApply)
+            {
+                await ChangeStatusAsync(job, JobStatus.Failed, UserJob.REASON_ERROR, now, j => j.ProcessingAttempts = attempts);
+                return;
+            }
+
+            // Already known to be compatible: the user can still apply.
+            await ChangeStatusAsync(job, JobStatus.ManualPending,
+                WithDraftWarning(UserJob.REASON_REPEATED_ERROR, discardUnconfirmed), now, j =>
+                {
+                    j.ProcessingAttempts = attempts;
+                    j.PendingReasonCode = PendingReasonCode.RepeatedTechnicalError;
+                    j.DiscardUnconfirmed = discardUnconfirmed;
+                });
             return;
         }
 
@@ -109,7 +146,77 @@ public class JobTrackingService : IJobTrackingService
             job.UserJobId, attempts, UserJob.MAX_PROCESSING_ATTEMPTS, job.Status);
     }
 
-    private async Task ChangeStatusAsync(UserJob job, JobStatus to, string? reason, DateTime now, Action<UserJob>? apply = null)
+    private Task GiveUpAsync(UserJob job, EasyApplyResult result, PendingReasonCode code, string reasonFormat, DateTime now)
+    {
+        var discardUnconfirmed = !result.DiscardConfirmed;
+        var reason = WithDraftWarning(string.Format(CultureInfo.InvariantCulture, reasonFormat, result.Step), discardUnconfirmed);
+
+        return ChangeStatusAsync(job, JobStatus.ManualPending, reason, now, j =>
+        {
+            j.PendingReasonCode = code;
+            j.PendingStep = result.Step;
+            j.DiscardUnconfirmed = discardUnconfirmed;
+        }, ToUnanswered(result.Questions));
+    }
+
+    private static string WithDraftWarning(string reason, bool discardUnconfirmed) =>
+        discardUnconfirmed ? $"{reason} {UserJob.DRAFT_WARNING}" : reason;
+
+    /// <summary>
+    /// The form's texts come from third parties: collapsed, without control characters and cut to the column limits,
+    /// so they can never make saving the pending job fail.
+    /// </summary>
+    private static List<JobUnansweredQuestion> ToUnanswered(IReadOnlyList<FormQuestion> questions) =>
+        questions
+            .Select(q => (Text: Clean(q.Text, JobUnansweredQuestion.QUESTION_MAX_LENGTH), q.Type, q.Options))
+            .Where(q => q.Text.Length > 0)
+            .DistinctBy(q => (q.Text, q.Type))
+            .Take(JobUnansweredQuestion.MAX_PER_JOB)
+            .Select((q, index) =>
+            {
+                var options = q.Options
+                    .Select(o => Clean(o, JobUnansweredQuestion.OPTION_MAX_LENGTH))
+                    .Where(o => o.Length > 0)
+                    .Distinct()
+                    .Take(JobUnansweredQuestion.MAX_OPTIONS)
+                    .ToList();
+
+                return new JobUnansweredQuestion
+                {
+                    Position = index + 1,
+                    Question = q.Text,
+                    FieldType = q.Type,
+                    Options = options.Count > 0 ? JsonSerializer.Serialize(options) : null
+                };
+            })
+            .ToList();
+
+    private static string Clean(string? value, int maxLength)
+    {
+        var text = new StringBuilder();
+        var space = false;
+        // Runes: an emoji is never cut in half and a lone surrogate becomes U+FFFD.
+        foreach (var rune in (value ?? string.Empty).EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune) || Rune.IsControl(rune))
+            {
+                space = text.Length > 0;
+                continue;
+            }
+
+            if (text.Length + rune.Utf16SequenceLength + (space ? 1 : 0) > maxLength)
+                break;
+            if (space)
+                text.Append(' ');
+            space = false;
+            text.Append(rune.ToString());
+        }
+
+        return text.ToString();
+    }
+
+    private async Task ChangeStatusAsync(UserJob job, JobStatus to, string? reason, DateTime now, Action<UserJob>? apply = null,
+        IReadOnlyList<JobUnansweredQuestion>? questions = null)
     {
         EnsureCanTransition(job, to);
 
@@ -129,7 +236,7 @@ public class JobTrackingService : IJobTrackingService
             Reason = reason,
             Score = job.ConfidenceScore,
             CreatedAt = now
-        });
+        }, questions);
         _logger.LogDebug("Job {UserJobId}: {From} → {To}.", job.UserJobId, from, to);
     }
 

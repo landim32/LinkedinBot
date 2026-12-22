@@ -1,4 +1,5 @@
 using LinkedinBot.Domain.Saas.Models;
+using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Saas.Repositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -187,5 +188,55 @@ public class SaasUserJobRepositoryTest : IDisposable
         Assert.Equal(["https://jobs/4", "https://jobs/2", "https://jobs/3", "https://jobs/1"], all.Select(j => j.JobUrl));
         Assert.Equal(3, total);
         Assert.Equal("https://jobs/3", Assert.Single(page).JobUrl);
+    }
+
+    private static JobUnansweredQuestion Unanswered(int position) =>
+        new() { Position = position, Question = $"Q{position}", FieldType = FormFieldType.Text };
+
+    [Fact]
+    public async Task UpdateAsync_ShouldSaveTheQuestionsWithTheJob_VisibleOnlyToItsOwner()
+    {
+        // Arrange
+        var inserted = await InsertAsync(_alice, "https://jobs/1", JobStatus.AutoApply);
+        await using var context = _database.CreateContext(_alice);
+        var repository = new SaasUserJobRepository(context);
+        var job = (await repository.GetByIdAsync(inserted.UserJobId))!;
+        job.Status = JobStatus.ManualPending;
+        job.PendingReasonCode = PendingReasonCode.UnrecognizedStep;
+
+        // Act
+        await repository.UpdateAsync(job, First(JobStatus.ManualPending), [Unanswered(2), Unanswered(1)]);
+
+        // Assert
+        var questions = await repository.ListUnansweredQuestionsAsync(job.UserJobId);
+        Assert.Equal(["Q1", "Q2"], questions.Select(q => q.Question));
+        Assert.All(questions, q => Assert.Equal(_alice, q.UserId));
+        await using var bob = _database.CreateContext(_bob);
+        Assert.Empty(await new SaasUserJobRepository(bob).ListUnansweredQuestionsAsync(job.UserJobId));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ShouldLeaveNothingPending_WhenAQuestionCannotBeSaved()
+    {
+        // Arrange
+        var inserted = await InsertAsync(_alice, "https://jobs/1", JobStatus.AutoApply);
+        await using var context = _database.CreateContext(_alice);
+        var repository = new SaasUserJobRepository(context);
+        var job = (await repository.GetByIdAsync(inserted.UserJobId))!;
+        job.Status = JobStatus.ManualPending;
+        job.PendingStep = 2;
+
+        // Act: two questions in the same position break the unique index
+        var exception = await Record.ExceptionAsync(() =>
+            repository.UpdateAsync(job, First(JobStatus.ManualPending), [Unanswered(1), Unanswered(1)]));
+        var restored = (job.Status, job.PendingStep);
+        job.ProcessingAttempts = 1;
+        await repository.UpdateAsync(job);
+
+        // Assert
+        Assert.IsType<DbUpdateException>(exception);
+        Assert.Equal((JobStatus.AutoApply, null), restored);
+        Assert.Empty(await repository.ListUnansweredQuestionsAsync(job.UserJobId));
+        Assert.Single(await repository.ListTransitionsAsync(job.UserJobId));
     }
 }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Services;
 using LinkedinBot.DTO.Models;
@@ -149,7 +150,8 @@ public class JobTrackingServiceTest
         var job = JobIn(status, attempts: 1);
 
         // Act
-        var exception = await Record.ExceptionAsync(() => _sut.RecordApplicationAsync(job, applied));
+        var exception = await Record.ExceptionAsync(() => _sut.RecordApplicationAsync(job,
+            new EasyApplyResult(applied ? EasyApplyOutcome.Applied : EasyApplyOutcome.UnrecognizedStep)));
 
         // Assert
         var invalid = Assert.IsType<InvalidJobTransitionException>(exception);
@@ -188,7 +190,7 @@ public class JobTrackingServiceTest
         var job = JobIn(JobStatus.AutoApply);
 
         // Act
-        await _sut.RecordApplicationAsync(job, applied: true);
+        await _sut.RecordApplicationAsync(job, new EasyApplyResult(EasyApplyOutcome.Applied));
 
         // Assert
         Assert.Equal(JobStatus.Applied, job.Status);
@@ -196,19 +198,120 @@ public class JobTrackingServiceTest
         Assert.NotNull(job.AppliedAt);
     }
 
-    [Fact]
-    public async Task RecordApplicationAsync_ShouldLeaveTheJobToTheUser_WhenTheFormCouldNotBeCompleted()
+    private static EasyApplyResult GaveUp(EasyApplyOutcome outcome, int step = 2, bool discarded = true,
+        params FormQuestion[] questions) => new(outcome) { Step = step, DiscardConfirmed = discarded, Questions = questions };
+
+    private static FormQuestion Question(string text, FormFieldType type = FormFieldType.Text, params string[] options) =>
+        new(text, type, options);
+
+    [Theory]
+    [InlineData(EasyApplyOutcome.UnrecognizedStep, PendingReasonCode.UnrecognizedStep, UserJob.REASON_UNRECOGNIZED_STEP)]
+    [InlineData(EasyApplyOutcome.AnswersRejected, PendingReasonCode.AnswersRejected, UserJob.REASON_ANSWERS_REJECTED)]
+    [InlineData(EasyApplyOutcome.StepLimitReached, PendingReasonCode.StepLimitReached, UserJob.REASON_STEP_LIMIT)]
+    public async Task RecordApplicationAsync_ShouldLeaveTheJobToTheUser_WithCauseAndStep(
+        EasyApplyOutcome outcome, PendingReasonCode code, string reasonFormat)
     {
         // Arrange
         var job = JobIn(JobStatus.AutoApply);
 
         // Act
-        await _sut.RecordApplicationAsync(job, applied: false);
+        await _sut.RecordApplicationAsync(job, GaveUp(outcome, step: 3));
+
+        // Assert
+        var reason = string.Format(reasonFormat, 3);
+        Assert.Equal(JobStatus.ManualPending, job.Status);
+        Assert.Equal(reason, job.Reason);
+        Assert.Equal(code, job.PendingReasonCode);
+        Assert.Equal(3, job.PendingStep);
+        Assert.False(job.DiscardUnconfirmed);
+        Assert.Null(job.AppliedAt);
+        Assert.Equal(reason, Assert.Single(_jobs.Transitions).Reason);
+    }
+
+    [Fact]
+    public async Task RecordApplicationAsync_ShouldWarnAboutADraft_WhenTheDiscardIsNotConfirmed()
+    {
+        // Arrange
+        var job = JobIn(JobStatus.AutoApply);
+
+        // Act
+        await _sut.RecordApplicationAsync(job, GaveUp(EasyApplyOutcome.UnrecognizedStep, discarded: false));
+
+        // Assert: same code, extra warning
+        Assert.True(job.DiscardUnconfirmed);
+        Assert.Equal(PendingReasonCode.UnrecognizedStep, job.PendingReasonCode);
+        Assert.EndsWith(UserJob.DRAFT_WARNING, job.Reason);
+    }
+
+    [Fact]
+    public async Task RecordApplicationAsync_ShouldAskToCheckLinkedIn_WhenTheSubmissionIsUnconfirmed()
+    {
+        // Arrange
+        var job = JobIn(JobStatus.AutoApply);
+
+        // Act
+        await _sut.RecordApplicationAsync(job, new EasyApplyResult(EasyApplyOutcome.SubmissionUnconfirmed) { Step = 4 });
 
         // Assert
         Assert.Equal(JobStatus.ManualPending, job.Status);
-        Assert.Equal(UserJob.REASON_APPLY_FAILED, job.Reason);
-        Assert.Null(job.AppliedAt);
+        Assert.Equal(UserJob.REASON_SUBMISSION_UNCONFIRMED, job.Reason);
+        Assert.Equal(PendingReasonCode.SubmissionUnconfirmed, job.PendingReasonCode);
+        Assert.Null(job.PendingStep);
+        Assert.False(job.DiscardUnconfirmed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecordApplicationAsync_ShouldRetryATechnicalError_AndGiveUpOnTheThird(bool discarded)
+    {
+        // Arrange
+        var job = JobIn(JobStatus.AutoApply);
+        var error = new EasyApplyResult(EasyApplyOutcome.TechnicalError) { DiscardConfirmed = discarded };
+
+        // Act
+        await _sut.RecordApplicationAsync(job, error);
+        await _sut.RecordApplicationAsync(job, error);
+        var afterTwo = (job.Status, job.ProcessingAttempts, job.PendingReasonCode);
+        await _sut.RecordApplicationAsync(job, error);
+
+        // Assert
+        Assert.Equal((JobStatus.AutoApply, 2, null), afterTwo);
+        Assert.Equal(JobStatus.ManualPending, job.Status);
+        Assert.Equal(PendingReasonCode.RepeatedTechnicalError, job.PendingReasonCode);
+        Assert.StartsWith(UserJob.REASON_REPEATED_ERROR, job.Reason);
+        Assert.Equal(!discarded, job.DiscardUnconfirmed);
+    }
+
+    [Fact]
+    public async Task RecordApplicationAsync_ShouldStoreCleanQuestionsWithinTheLimits()
+    {
+        // Arrange
+        var job = JobIn(JobStatus.AutoApply);
+        var longText = new string('a', JobUnansweredQuestion.QUESTION_MAX_LENGTH - 1) + "😀 tail";
+        var manyOptions = Enumerable.Range(0, 30).Select(i => new string('é', 300) + i).ToArray();
+        var questions = new List<FormQuestion>
+        {
+            Question("  How\n many\0 years?  "), Question("How many years?"), Question("   "), Question(longText),
+            Question("Pick", FormFieldType.Select, ["Yes", "Yes", " ", "No"]),
+            Question("Big", FormFieldType.Select, manyOptions.Select((o, i) => i + o).ToArray())
+        };
+        questions.AddRange(Enumerable.Range(0, 30).Select(i => Question($"Q{i}")));
+
+        // Act
+        await _sut.RecordApplicationAsync(job, GaveUp(EasyApplyOutcome.UnrecognizedStep, questions: questions.ToArray()));
+
+        // Assert
+        Assert.Equal(JobUnansweredQuestion.MAX_PER_JOB, _jobs.Questions.Count);
+        Assert.Equal(Enumerable.Range(1, JobUnansweredQuestion.MAX_PER_JOB), _jobs.Questions.Select(q => q.Position));
+        Assert.Equal("How many years?", _jobs.Questions[0].Question);
+        Assert.Equal(new string('a', JobUnansweredQuestion.QUESTION_MAX_LENGTH - 1), _jobs.Questions[1].Question);
+        Assert.Equal(["Yes", "No"], JsonSerializer.Deserialize<string[]>(_jobs.Questions[2].Options!)!);
+        var big = _jobs.Questions[3].Options!;
+        Assert.True(big.Length <= JobUnansweredQuestion.OPTIONS_MAX_LENGTH);
+        Assert.Equal(JobUnansweredQuestion.MAX_OPTIONS, JsonSerializer.Deserialize<string[]>(big)!.Length);
+        Assert.Null(_jobs.Questions[0].Options);
+        Assert.All(_jobs.Questions, q => Assert.Equal(job.UserJobId, q.UserJobId));
     }
 
     [Fact]
@@ -227,7 +330,7 @@ public class JobTrackingServiceTest
     }
 
     [Fact]
-    public async Task RecordErrorAsync_ShouldFailWithAFixedReason_OnTheLastAttempt()
+    public async Task RecordErrorAsync_ShouldLeaveACompatibleJobToTheUser_OnTheLastAttempt()
     {
         // Arrange
         var job = JobIn(JobStatus.AutoApply, attempts: UserJob.MAX_PROCESSING_ATTEMPTS - 1);
@@ -236,12 +339,30 @@ public class JobTrackingServiceTest
         await _sut.RecordErrorAsync(job);
 
         // Assert
-        Assert.Equal(JobStatus.Failed, job.Status);
-        Assert.Equal(UserJob.REASON_ERROR, job.Reason);
+        Assert.Equal(JobStatus.ManualPending, job.Status);
+        Assert.Equal(UserJob.REASON_REPEATED_ERROR, job.Reason);
+        Assert.Equal(PendingReasonCode.RepeatedTechnicalError, job.PendingReasonCode);
         Assert.Equal(UserJob.MAX_PROCESSING_ATTEMPTS, job.ProcessingAttempts);
         var transition = Assert.Single(_jobs.Transitions);
         Assert.Equal(JobStatus.AutoApply, transition.FromStatus);
-        Assert.Equal(JobStatus.Failed, transition.ToStatus);
+        Assert.Equal(JobStatus.ManualPending, transition.ToStatus);
+    }
+
+    [Theory]
+    [InlineData(JobStatus.Found)]
+    [InlineData(JobStatus.Analyzed)]
+    public async Task RecordErrorAsync_ShouldFailAJobNotYetKnownToBeCompatible_OnTheLastAttempt(JobStatus status)
+    {
+        // Arrange
+        var job = JobIn(status, attempts: UserJob.MAX_PROCESSING_ATTEMPTS - 1);
+
+        // Act
+        await _sut.RecordErrorAsync(job);
+
+        // Assert
+        Assert.Equal(JobStatus.Failed, job.Status);
+        Assert.Equal(UserJob.REASON_ERROR, job.Reason);
+        Assert.Null(job.PendingReasonCode);
     }
 
     [Theory]

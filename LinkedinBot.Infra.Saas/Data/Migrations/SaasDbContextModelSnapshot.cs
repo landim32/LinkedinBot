@@ -177,6 +177,55 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                     b.ToTable("job_status_transitions", "saas");
                 });
 
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.JobUnansweredQuestion", b =>
+                {
+                    b.Property<long>("JobUnansweredQuestionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("job_unanswered_question_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("JobUnansweredQuestionId"));
+
+                    b.Property<int>("FieldType")
+                        .HasColumnType("integer")
+                        .HasColumnName("field_type");
+
+                    b.Property<string>("Options")
+                        .HasMaxLength(24576)
+                        .HasColumnType("character varying(24576)")
+                        .HasColumnName("options");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("question");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<long>("UserJobId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_job_id");
+
+                    b.HasKey("JobUnansweredQuestionId")
+                        .HasName("job_unanswered_questions_pkey");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_job_unanswered_questions_user_id");
+
+                    b.HasIndex("UserJobId", "Position")
+                        .IsUnique()
+                        .HasDatabaseName("ix_job_unanswered_questions_user_job_id_position");
+
+                    b.ToTable("job_unanswered_questions", "saas");
+                });
+
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>
                 {
                     b.Property<long>("LinkedInSessionId")
@@ -399,6 +448,11 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasColumnType("character varying(20000)")
                         .HasColumnName("description");
 
+                    b.Property<bool>("DiscardUnconfirmed")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("discard_unconfirmed");
+
                     b.Property<DateTime>("FoundAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("found_at");
@@ -424,6 +478,14 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)")
                         .HasColumnName("missing_requirements");
+
+                    b.Property<int?>("PendingReasonCode")
+                        .HasColumnType("integer")
+                        .HasColumnName("pending_reason_code");
+
+                    b.Property<int?>("PendingStep")
+                        .HasColumnType("integer")
+                        .HasColumnName("pending_step");
 
                     b.Property<int>("ProcessingAttempts")
                         .HasColumnType("integer")
@@ -611,6 +673,21 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasForeignKey("UserJobId")
                         .IsRequired()
                         .HasConstraintName("fk_user_job_job_status_transition");
+                });
+
+            modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.JobUnansweredQuestion", b =>
+                {
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_job_unanswered_question");
+
+                    b.HasOne("LinkedinBot.Domain.Saas.Models.UserJob", null)
+                        .WithMany()
+                        .HasForeignKey("UserJobId")
+                        .IsRequired()
+                        .HasConstraintName("fk_user_job_job_unanswered_question");
                 });
 
             modelBuilder.Entity("LinkedinBot.Domain.Saas.Models.LinkedInSession", b =>

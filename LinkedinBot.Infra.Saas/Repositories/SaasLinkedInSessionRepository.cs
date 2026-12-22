@@ -60,13 +60,16 @@ public class SaasLinkedInSessionRepository : ILinkedInSessionRepository
         // the same time is never overwritten. The query filter keeps it to the current user's row. Not GetAsync() +
         // UpdateAsync(): the tracked entity holds the values read at the start of the run, so comparing against it
         // would always pass and the update would write every column, bringing back credentials the user removed.
+        // A parameter, not DateTime.UtcNow inside the expression: Npgsql translates that to a "timestamp with time zone"
+        // function, which it refuses to assign to this "timestamp without time zone" column.
+        var now = DateTime.UtcNow;
         var changed = await _context.LinkedInSessions
             .Where(s => s.LinkedInSessionId == version.LinkedInSessionId && s.UpdatedAt == version.UpdatedAt)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(e => e.EncryptedStorageState, encryptedStorageState)
                 .SetProperty(e => e.StorageStateExpiresAt, expiresAt)
                 .SetProperty(e => e.CookieCount, cookieCount)
-                .SetProperty(e => e.UpdatedAt, DateTime.UtcNow));
+                .SetProperty(e => e.UpdatedAt, now));
         return changed == 1;
     }
 

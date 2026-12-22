@@ -136,38 +136,41 @@ public class CloudBotCycleAppService
         await page.GotoAsync(listing.JobUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await Task.Delay(Pause(2000, 4000), cancellationToken);
 
-        // No interactive prompt in the cloud: unrecognized forms are skipped (InteractivePrompt=false) and the job
-        // becomes ManualPending (the user applies).
-        var success = await _apply.ApplyToJobAsync(page, listing, null);
-        if (success)
+        // Nobody is watching in the cloud: the result tells what happened and the job waits for the user if needed.
+        var result = await _apply.TryApplyAsync(page, listing);
+        if (result.Outcome != EasyApplyOutcome.Applied)
+            _logger.LogInformation("Job {UserJobId}: the application ended as {Outcome} at step {Step}.",
+                job.UserJobId, result.Outcome, result.Step);
+
+        if (result.Outcome is EasyApplyOutcome.Applied or EasyApplyOutcome.SubmissionUnconfirmed)
         {
-            // A sent application cannot be taken back: save it before honoring a cancellation, or the next run
-            // would apply again (#47).
-            await RecordApplicationWithRetryAsync(job);
+            // A sent (or maybe sent) application cannot be taken back: save it before honoring a cancellation, or the
+            // next run would apply again (#47).
+            await RecordApplicationWithRetryAsync(job, result);
             cancellationToken.ThrowIfCancellationRequested();
         }
         else
         {
             // A context closed in the middle of the form: leave the job in AutoApply for the next run.
             cancellationToken.ThrowIfCancellationRequested();
-            await _tracking.RecordApplicationAsync(job, false);
+            await _tracking.RecordApplicationAsync(job, result);
         }
 
         await Task.Delay(Pause(3000, 7000), cancellationToken);
-        return success;
+        return result.Outcome == EasyApplyOutcome.Applied;
     }
 
     /// <summary>
     /// Saves a sent application, retrying a short database failure. After the last attempt it only logs: the job stays
     /// AutoApply without counting an attempt, and the search skips it because LinkedIn shows it as already applied.
     /// </summary>
-    private async Task RecordApplicationWithRetryAsync(UserJob job)
+    private async Task RecordApplicationWithRetryAsync(UserJob job, EasyApplyResult result)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                await _tracking.RecordApplicationAsync(job, true);
+                await _tracking.RecordApplicationAsync(job, result);
                 return;
             }
             catch (Exception ex) when (ex is not InvalidJobTransitionException)
