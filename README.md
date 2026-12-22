@@ -761,9 +761,9 @@ Every job a search finds is tracked per user through the flow `Found → Analyze
 | `Analyzed` | Scored by the AI against the resume |
 | `Incompatible` | Not compatible or below the search's `compatibilityThreshold` (final) |
 | `AutoApply` | Compatible Easy Apply job: the bot applies |
-| `ManualPending` | Compatible, but the user applies (external site, or a form the bot could not complete) |
+| `ManualPending` | Compatible, but the user applies (external site, or an application the bot could not complete) |
 | `Applied` | Applied (final) |
-| `Failed` | An error on every one of 3 runs (final; a single error only retries the job in the next run) |
+| `Failed` | An error on every one of 3 runs before the job was known to be compatible (final; a single error only retries the job in the next run). An `AutoApply` job goes to `ManualPending` instead |
 
 Every change is stored with its reason, the AI score and the date. A job the bot left half-way (e.g. the run timed out) continues in the next run where it stopped.
 
@@ -771,6 +771,19 @@ Every change is stored with its reason, the AI score and the date. A job the bot
 |---|---|
 | `GET /api/jobs` | The user's jobs, most recently updated first. Query: `status` (one or more, comma separated, e.g. `ManualPending,AutoApply`), `searchPreferenceId`, `page` (1–10000), `pageSize` (1–100, default 20) → `{ items, total, page, pageSize }` |
 | `GET /api/jobs/{id}` | A job with its description and every status change (`fromStatus`, `toStatus`, `reason`, `score`, `createdAt`) |
+
+Jobs waiting for the user carry `pendingReasonCode` (stable, unlike the `reason` text), `pendingStep` and `discardUnconfirmed` (a draft may be left on LinkedIn):
+
+| `pendingReasonCode` | Meaning |
+|---|---|
+| `ExternalApplication` | Not an Easy Apply job |
+| `UnrecognizedStep` | A form step without any known action |
+| `AnswersRejected` | The form did not accept the bot's answers |
+| `StepLimitReached` | More steps than `MaxFormSteps` |
+| `RepeatedTechnicalError` | Technical errors on 3 attempts |
+| `SubmissionUnconfirmed` | The application may have been sent: check LinkedIn. Never retried |
+
+`GET /api/jobs/{id}` also returns `unansweredQuestions` (`question`, `fieldType`, `options`): the empty or refused fields of the step where the bot stopped. Answers are never stored.
 
 #### Rolling back the job status flow migration
 

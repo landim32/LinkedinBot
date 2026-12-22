@@ -19,4 +19,8 @@
     <ProjectReference Include="..\LinkedinBot.DTO\LinkedinBot.DTO.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="LinkedinBot.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -32,6 +32,9 @@ public class SaasDbContext : DbContext
     /// <summary>Status changes of the jobs (reason, score, date).</summary>
     public DbSet<JobStatusTransition> JobStatusTransitions { get; set; } = null!;
 
+    /// <summary>Form questions the bot left unanswered on pending jobs.</summary>
+    public DbSet<JobUnansweredQuestion> JobUnansweredQuestions { get; set; } = null!;
+
     /// <summary>Job searches per user (what the local bot reads from appsettings "JobSearch").</summary>
     public DbSet<SearchPreference> SearchPreferences { get; set; } = null!;
 
@@ -110,6 +113,9 @@ public class SaasDbContext : DbContext
             entity.Property(e => e.KeyMatchingSkills).HasColumnName("key_matching_skills").HasMaxLength(UserJob.SKILLS_MAX_LENGTH);
             entity.Property(e => e.MissingRequirements).HasColumnName("missing_requirements").HasMaxLength(UserJob.SKILLS_MAX_LENGTH);
             entity.Property(e => e.ProcessingAttempts).HasColumnName("processing_attempts").HasDefaultValue(0).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.PendingReasonCode).HasColumnName("pending_reason_code");
+            entity.Property(e => e.PendingStep).HasColumnName("pending_step");
+            entity.Property(e => e.DiscardUnconfirmed).HasColumnName("discard_unconfirmed").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
             entity.Property(e => e.FoundAt).HasColumnName("found_at").IsRequired();
             entity.Property(e => e.AnalyzedAt).HasColumnName("analyzed_at");
             entity.Property(e => e.AppliedAt).HasColumnName("applied_at");
@@ -164,6 +170,36 @@ public class SaasDbContext : DbContext
 
             entity.HasIndex(e => new { e.UserJobId, e.CreatedAt }).HasDatabaseName("ix_job_status_transitions_user_job_id_created_at");
             entity.HasIndex(e => e.UserId).HasDatabaseName("ix_job_status_transitions_user_id");
+
+            entity.HasQueryFilter(e => e.UserId == CurrentUserId);
+        });
+
+        modelBuilder.Entity<JobUnansweredQuestion>(entity =>
+        {
+            entity.ToTable("job_unanswered_questions");
+            entity.HasKey(e => e.JobUnansweredQuestionId).HasName("job_unanswered_questions_pkey");
+            entity.Property(e => e.JobUnansweredQuestionId).HasColumnName("job_unanswered_question_id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.UserJobId).HasColumnName("user_job_id").IsRequired();
+            entity.Property(e => e.Position).HasColumnName("position").IsRequired();
+            entity.Property(e => e.Question).HasColumnName("question").HasMaxLength(JobUnansweredQuestion.QUESTION_MAX_LENGTH).IsRequired();
+            entity.Property(e => e.FieldType).HasColumnName("field_type").IsRequired();
+            entity.Property(e => e.Options).HasColumnName("options").HasMaxLength(JobUnansweredQuestion.OPTIONS_MAX_LENGTH);
+
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_user_job_unanswered_question")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            entity.HasOne<UserJob>()
+                .WithMany()
+                .HasForeignKey(e => e.UserJobId)
+                .HasConstraintName("fk_user_job_job_unanswered_question")
+                .OnDelete(DeleteBehavior.ClientSetNull);
+
+            entity.HasIndex(e => new { e.UserJobId, e.Position }).IsUnique().HasDatabaseName("ix_job_unanswered_questions_user_job_id_position");
+            entity.HasIndex(e => e.UserId).HasDatabaseName("ix_job_unanswered_questions_user_id");
 
             entity.HasQueryFilter(e => e.UserId == CurrentUserId);
         });

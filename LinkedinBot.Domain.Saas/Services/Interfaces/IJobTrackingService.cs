@@ -20,13 +20,18 @@ public interface IJobTrackingService
     /// <exception cref="InvalidJobTransitionException">The job is not Analyzed.</exception>
     Task RecordDecisionAsync(UserJob job, CloudJobDecision decision);
 
-    /// <summary>AutoApply → Applied, or ManualPending when the bot could not complete the form (the user applies).</summary>
+    /// <summary>
+    /// Records how the Easy Apply attempt of an AutoApply job ended: Applied; ManualPending with the reason code, the
+    /// step, the unanswered questions and the draft warning; or, for a technical error, one more attempt
+    /// (<see cref="RecordErrorAsync"/>).
+    /// </summary>
     /// <exception cref="InvalidJobTransitionException">The job is not AutoApply.</exception>
-    Task RecordApplicationAsync(UserJob job, bool applied);
+    Task RecordApplicationAsync(UserJob job, EasyApplyResult result);
 
     /// <summary>
     /// A run failed on the job: counts the attempt and, at <see cref="UserJob.MAX_PROCESSING_ATTEMPTS"/>, moves it to
-    /// Failed with a fixed reason. Before that the job keeps its status and is picked up again by a later run.
+    /// Failed (or, when it was already AutoApply, to ManualPending, since the job is compatible) with a fixed reason.
+    /// Before that the job keeps its status and is picked up again by a later run.
     /// </summary>
     Task RecordErrorAsync(UserJob job);
 }

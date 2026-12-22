@@ -40,6 +40,19 @@ public class UserJobInfo
     public string Location { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public string? Reason { get; set; }
+
+    /// <summary>
+    /// Stable code of why the job waits for the user: ExternalApplication, UnrecognizedStep, AnswersRejected,
+    /// StepLimitReached, RepeatedTechnicalError or SubmissionUnconfirmed. Null when it never did.
+    /// </summary>
+    public string? PendingReasonCode { get; set; }
+
+    /// <summary>Easy Apply step where the bot stopped, starting at 1.</summary>
+    public int? PendingStep { get; set; }
+
+    /// <summary>A draft of the application may have been left on LinkedIn.</summary>
+    public bool DiscardUnconfirmed { get; set; }
+
     public double? ConfidenceScore { get; set; }
     public string? AiMessage { get; set; }
     public List<string> KeyMatchingSkills { get; set; } = [];
@@ -55,6 +68,19 @@ public class UserJobDetailInfo : UserJobInfo
 {
     public string? Description { get; set; }
     public List<JobStatusTransitionInfo> Transitions { get; set; } = [];
+
+    /// <summary>Questions the bot could not answer, in the form's order.</summary>
+    public List<UnansweredQuestionInfo> UnansweredQuestions { get; set; } = [];
+}
+
+/// <summary>
+/// An unanswered form question. <see cref="FieldType"/>: Text, Number, LongText, Select, SingleChoice or Unknown.
+/// </summary>
+public class UnansweredQuestionInfo
+{
+    public string Question { get; set; } = string.Empty;
+    public string FieldType { get; set; } = string.Empty;
+    public List<string> Options { get; set; } = [];
 }
 
 /// <summary>One status change: <see cref="FromStatus"/> is null for the first one. <see cref="Score"/> is the AI score at that moment.</summary>

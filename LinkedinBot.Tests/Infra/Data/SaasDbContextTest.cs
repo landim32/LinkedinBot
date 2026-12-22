@@ -51,6 +51,7 @@ public class SaasDbContextTest
     [InlineData(typeof(DataProtectionKey), "data_protection_keys", "data_protection_key_id", "data_protection_keys_pkey")]
     [InlineData(typeof(BotState), "bot_states", "bot_state_id", "bot_states_pkey")]
     [InlineData(typeof(BotRun), "bot_runs", "bot_run_id", "bot_runs_pkey")]
+    [InlineData(typeof(JobUnansweredQuestion), "job_unanswered_questions", "job_unanswered_question_id", "job_unanswered_questions_pkey")]
     public void Model_ShouldUseBigintIdentityPrimaryKeys(Type type, string table, string column, string constraint)
     {
         // Arrange
@@ -86,6 +87,8 @@ public class SaasDbContextTest
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_search_preference_user_job");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_job_status_transition");
         Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_job_job_status_transition");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_job_unanswered_question");
+        Assert.Contains(foreignKeys, fk => fk.GetConstraintName() == "fk_user_job_job_unanswered_question");
     }
 
     [Fact]
@@ -125,6 +128,7 @@ public class SaasDbContextTest
     [InlineData(typeof(LinkedInSession), "linkedin_sessions")]
     [InlineData(typeof(BotState), "bot_states")]
     [InlineData(typeof(BotRun), "bot_runs")]
+    [InlineData(typeof(JobUnansweredQuestion), "job_unanswered_questions")]
     public void Model_ShouldHaveUserIdAndQueryFilterOnUserOwnedEntities(Type type, string table)
     {
         // Arrange
@@ -328,5 +332,26 @@ public class SaasDbContextTest
         Assert.True(index.IsUnique);
         Assert.Equal([nameof(BotRun.UserId)], index.Properties.Select(p => p.Name));
         Assert.Equal("status IN (1, 2, 3)", index.GetFilter());
+    }
+
+    [Fact]
+    public void Model_ShouldStoreThePendingDetailsAndTheUnansweredQuestions()
+    {
+        // Arrange
+        var model = BuildPostgresModel();
+        var job = model.FindEntityType(typeof(UserJob))!;
+        var question = model.FindEntityType(typeof(JobUnansweredQuestion))!;
+        var store = StoreObjectIdentifier.Table("user_jobs", SaasDbContext.Schema);
+
+        // Assert
+        var code = job.FindProperty(nameof(UserJob.PendingReasonCode))!;
+        Assert.Equal(("pending_reason_code", "integer", true), (code.GetColumnName(store), code.GetColumnType(), code.IsNullable));
+        Assert.Equal("pending_step", job.FindProperty(nameof(UserJob.PendingStep))!.GetColumnName(store));
+        var discard = job.FindProperty(nameof(UserJob.DiscardUnconfirmed))!;
+        Assert.Equal(("discard_unconfirmed", false), (discard.GetColumnName(store), (bool)discard.GetDefaultValue()!));
+        Assert.Equal(JobUnansweredQuestion.QUESTION_MAX_LENGTH, question.FindProperty(nameof(JobUnansweredQuestion.Question))!.GetMaxLength());
+        Assert.Equal("integer", question.FindProperty(nameof(JobUnansweredQuestion.FieldType))!.GetColumnType());
+        var index = question.GetIndexes().Single(i => i.GetDatabaseName() == "ix_job_unanswered_questions_user_job_id_position");
+        Assert.True(index.IsUnique);
     }
 }

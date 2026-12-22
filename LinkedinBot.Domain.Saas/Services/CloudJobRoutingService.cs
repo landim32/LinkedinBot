@@ -20,6 +20,7 @@ public class CloudJobRoutingService : ICloudJobRoutingService
 
         return listing.IsEasyApply
             ? new CloudJobDecision(CloudJobAction.Apply, JobStatus.AutoApply, UserJob.REASON_AUTO_APPLY)
-            : new CloudJobDecision(CloudJobAction.Skip, JobStatus.ManualPending, UserJob.REASON_NOT_EASY_APPLY);
+            : new CloudJobDecision(CloudJobAction.Skip, JobStatus.ManualPending, UserJob.REASON_NOT_EASY_APPLY,
+                PendingReasonCode.ExternalApplication);
     }
 }

@@ -42,9 +42,13 @@ public static class Selectors
     public const string FormInput = "input[type='text'], input[type='tel'], input[type='email'], input[type='number']";
     public const string FormTextarea = "textarea";
     public const string FormSelect = "select";
+    public const string FormSelectOption = "option";
     public const string FormFieldset = "fieldset";
     public const string FormLabel = "label";
     public const string FormError = ".artdeco-inline-feedback--error";
+    public const string FormCheckbox = "input[type='checkbox']";
+    // Legacy layout: wrapper of one field, where its error message is shown
+    public const string FormFieldContainer = "[data-test-form-element], .fb-dash-form-element, .jobs-easy-apply-form-element";
     // New Easy Apply layout: plain-text error messages (no CSS class to rely on)
     public const string FormErrorTextPattern =
         "^(Este campo é obrigatório|Valor inválido|Insira um valor válido|Insira uma resposta válida|Digite um número|Insira um número|Selecione uma opção|Faça uma seleção)";

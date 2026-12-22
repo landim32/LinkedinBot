@@ -49,6 +49,7 @@ public class JobService : IJobService
         var info = Fill(new UserJobDetailInfo(), job);
         info.Description = job.Description;
         info.Transitions = transitions.Select(ToInfo).ToList();
+        info.UnansweredQuestions = (await _jobs.ListUnansweredQuestionsAsync(userJobId)).Select(ToInfo).ToList();
         return info;
     }
 
@@ -62,6 +63,9 @@ public class JobService : IJobService
         info.Location = job.Location;
         info.Status = job.Status.ToString();
         info.Reason = job.Reason;
+        info.PendingReasonCode = job.PendingReasonCode?.ToString();
+        info.PendingStep = job.PendingStep;
+        info.DiscardUnconfirmed = job.DiscardUnconfirmed;
         info.ConfidenceScore = job.ConfidenceScore;
         info.AiMessage = job.AiMessage;
         info.KeyMatchingSkills = ParseList(job.KeyMatchingSkills);
@@ -82,7 +86,14 @@ public class JobService : IJobService
         CreatedAt = transition.CreatedAt
     };
 
-    /// <summary>Skills are stored as a JSON array; anything unreadable (e.g. cut at the column limit) shows as empty.</summary>
+    private static UnansweredQuestionInfo ToInfo(JobUnansweredQuestion question) => new()
+    {
+        Question = question.Question,
+        FieldType = question.FieldType.ToString(),
+        Options = ParseList(question.Options)
+    };
+
+    /// <summary>Skills and options are stored as JSON arrays; anything unreadable (e.g. cut at the column limit) shows as empty.</summary>
     internal static List<string> ParseList(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))

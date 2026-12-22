@@ -92,4 +92,16 @@ public class JobsControllerTests
 
         response.StatusCode.Should().Be(401);
     }
+
+    /// <summary>A new account has no pending job: only the query with the pending filter can be checked here.</summary>
+    [Fact]
+    public async Task List_ShouldAnswerTheDocumentedShape_ForPendingJobs()
+    {
+        var token = await NewUserTokenAsync();
+
+        var response = await Request(token).SetQueryParams(new { status = "ManualPending" }).GetAsync();
+
+        response.StatusCode.Should().Be(200);
+        (await response.GetJsonAsync<PagedResultInfo<UserJobDetailInfo>>()).Items.Should().BeEmpty();
+    }
 }

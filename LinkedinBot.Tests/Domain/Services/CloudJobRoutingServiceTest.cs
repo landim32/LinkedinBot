@@ -35,6 +35,7 @@ public class CloudJobRoutingServiceTest
         Assert.Equal(CloudJobAction.Apply, decision.Action);
         Assert.Equal(JobStatus.AutoApply, decision.Status);
         Assert.Equal(UserJob.REASON_AUTO_APPLY, decision.Reason);
+        Assert.Null(decision.PendingReasonCode);
     }
 
     [Fact]
@@ -47,5 +48,6 @@ public class CloudJobRoutingServiceTest
         Assert.Equal(CloudJobAction.Skip, decision.Action);
         Assert.Equal(JobStatus.ManualPending, decision.Status);
         Assert.Equal(UserJob.REASON_NOT_EASY_APPLY, decision.Reason);
+        Assert.Equal(PendingReasonCode.ExternalApplication, decision.PendingReasonCode);
     }
 }

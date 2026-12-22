@@ -21,10 +21,15 @@ public interface IUserJobRepository
     Task InsertAsync(UserJob job, JobStatusTransition firstTransition);
 
     /// <summary>
-    /// Saves the changes of a job read through this repository and, when given, the transition, atomically. If saving
+    /// Saves the changes of a job read through this repository and, when given, the transition and its unanswered
+    /// questions, atomically. If saving
     /// fails the job is restored to its last saved values and nothing stays pending in the unit of work.
     /// </summary>
-    Task UpdateAsync(UserJob job, JobStatusTransition? transition = null);
+    Task UpdateAsync(UserJob job, JobStatusTransition? transition = null,
+        IReadOnlyList<JobUnansweredQuestion>? questions = null);
+
+    /// <summary>In the form's order.</summary>
+    Task<List<JobUnansweredQuestion>> ListUnansweredQuestionsAsync(long userJobId);
 
     /// <summary>Most recently updated first. Empty <paramref name="statuses"/> / null search = all.</summary>
     Task<(List<UserJob> Items, int Total)> ListAsync(
