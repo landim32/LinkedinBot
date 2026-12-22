@@ -1,7 +1,11 @@
+using System.Data.Common;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.DTO.Exceptions;
+using LinkedinBot.Infra.Saas.AppServices;
 using LinkedinBot.Infra.Saas.Data;
 using LinkedinBot.Infra.Saas.Repositories;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace LinkedinBot.Tests.Infra.Repositories;
 
@@ -166,6 +170,53 @@ public class SaasLinkedInSessionRepositoryTest : IDisposable
         Assert.Equal("enc-password", after.EncryptedPassword);
         Assert.Equal(before.CreatedAt, after.CreatedAt);
         Assert.True(after.UpdatedAt >= before.UpdatedAt);
+    }
+
+    /// <summary>
+    /// SQLite has a single date type, so only the Npgsql provider catches a "timestamp with time zone" value sent to a
+    /// "timestamp without time zone" column. The command is translated for PostgreSQL but never sent.
+    /// </summary>
+    [Fact]
+    public async Task TryUpdateStorageStateAsync_ShouldBeTranslatedForPostgres()
+    {
+        // Arrange
+        var command = new CapturedCommand();
+        var currentUser = new CurrentUserContext();
+        currentUser.SetUser(1);
+        await using var context = new SaasDbContext(
+            new DbContextOptionsBuilder<SaasDbContext>()
+                .UseNpgsql("Host=localhost;Database=unused")
+                .AddInterceptors(command, new NoConnection())
+                .Options,
+            currentUser);
+
+        // Act
+        var kept = await new SaasLinkedInSessionRepository(context)
+            .TryUpdateStorageStateAsync(new LinkedInSessionVersion(1, DateTime.UtcNow), "enc-new-state", DateTime.UtcNow, 7);
+
+        // Assert
+        Assert.True(kept);
+        Assert.Contains("UPDATE saas.linkedin_sessions", command.Text);
+        Assert.Contains("updated_at = @", command.Text);
+    }
+
+    private sealed class CapturedCommand : DbCommandInterceptor
+    {
+        public string Text { get; private set; } = string.Empty;
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Text = command.CommandText;
+            return ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(1));
+        }
+    }
+
+    private sealed class NoConnection : DbConnectionInterceptor
+    {
+        public override ValueTask<InterceptionResult> ConnectionOpeningAsync(
+            DbConnection connection, ConnectionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(InterceptionResult.Suppress());
     }
 
     [Fact]

@@ -53,7 +53,7 @@ de [contracts/jobs-api.md](contracts/jobs-api.md). Uma vaga antiga deve abrir co
 |---|---|
 | Referência antes da mudança | 543 testes aprovados, 0 avisos |
 | Build da solução | 0 avisos, 0 erros |
-| `LinkedinBot.Tests` sem `LinkedInApplyAppServiceTest` | 562 aprovados |
+| `LinkedinBot.Tests` sem `LinkedInApplyAppServiceTest` | 563 aprovados (562 antes da correção da sessão) |
 | `LinkedInApplyAppServiceTest` (Chromium no Docker, sem rede) | 12 aprovados, 0 pulados |
 | Migration no PostgreSQL 16 | aplicada pela API num banco vazio; tabela e colunas conferidas |
 | `has-pending-model-changes` | nenhuma mudança pendente |
@@ -61,6 +61,6 @@ de [contracts/jobs-api.md](contracts/jobs-api.md). Uma vaga antiga deve abrir co
 | Execução real, Worker (Firefox, Docker, limite 1) | login e busca corretos; 7 vagas, todas incompatíveis; **nenhum formulário aberto** |
 | Execução real, CloudWorker (Chromium visível, limite 1, banco temporário) | login, currículo, busca, análise e gravação corretos; 24 vagas, todas incompatíveis; **nenhum formulário aberto**; no fim, a execução falhou em `TryUpdateStorageStateAsync` (`timestamp with/without time zone`), código anterior à #12 |
 | Formulário real, envio bloqueado (cópia temporária do CloudWorker, 1 vaga sorteada, aprovação da IA ignorada) | 4 etapas preenchidas até o botão de envio, sem clicar; a janela foi fechada à mão antes do descarte. **Não verificados no LinkedIn real:** descarte, leitura das perguntas e gravação de `ManualPending` |
-| Correção de `TryUpdateStorageStateAsync` (data calculada antes do comando; só na cópia temporária) | execução `Succeeded`, cookies salvos; **ainda não aplicada no projeto** |
+| Correção de `TryUpdateStorageStateAsync` (data calculada antes do comando) | aplicada nesta branch; teste novo com o provider do PostgreSQL falha sem ela; confirmada num PostgreSQL 16 temporário. Na conta real, a mesma mudança em cópia temporária terminou `Succeeded`, com os cookies salvos |
 | T043, bot local (Firefox, conta real, envio bloqueado, 2 vagas sorteadas, aprovação da IA ignorada) | 2 formulários reais preenchidos até o botão de envio (4 etapas e 1 etapa), sem clicar; descarte acionado nos 2; histórico `Failed`, como antes; e-mail, senha e respostas de texto fora do log (só o nome de um arquivo, `curriculo.pdf`, usado como rótulo) |
 | T043, CloudWorker (conta real, envio bloqueado, sem responder às perguntas de texto) | **interrompido a pedido antes do primeiro formulário**: login, busca e gravação das vagas corretos; `ManualPending` não verificado no LinkedIn real |
