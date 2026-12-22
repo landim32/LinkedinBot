@@ -171,6 +171,18 @@ public class ResumeControllerTests
     }
 
     [Fact]
+    public async Task Download_WithoutResume_ShouldReturn404WithAJsonMessage()
+    {
+        var token = await NewUserTokenAsync();
+
+        var response = await Request(token, $"{PATH}/file").GetAsync();
+
+        response.StatusCode.Should().Be(404);
+        response.ResponseMessage.Content.Headers.ContentType!.MediaType.Should().Be("application/json");
+        (await response.GetStringAsync()).Should().Contain("message");
+    }
+
+    [Fact]
     public async Task Get_WithoutToken_ShouldReturn401()
     {
         var response = await _fixture.CreateAnonymousRequest(PATH).AllowAnyHttpStatus().GetAsync();

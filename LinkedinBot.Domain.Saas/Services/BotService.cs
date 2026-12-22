@@ -1,3 +1,4 @@
+using LinkedinBot.Domain.Saas.Extensions;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
@@ -52,7 +53,8 @@ public class BotService : IBotService
 
     private async Task<BotStatusInfo> SetPausedAsync(bool paused)
     {
-        var now = DateTime.UtcNow;
+        // Truncated to Postgres precision so the first (in-memory) response equals the later (database) ones.
+        var now = DateTime.UtcNow.TruncateToMicroseconds();
         var state = await _states.GetAsync();
 
         if (state is null)

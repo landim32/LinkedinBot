@@ -119,9 +119,9 @@ services:
       - CloudBrowser__ChromiumSandbox=false
       - DataProtection__CertificatePath=/app/secrets/dataprotection.pfx
       - DataProtection__CertificatePassword=${DATA_PROTECTION_CERTIFICATE_PASSWORD:-}
-      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - SaasDatabase__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
       - DataConnection__Provider=postgres
-      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=linkedinbot
+      - DataConnection__ConnectionString=Host=postgres;Database=linkedinbot;Username=linkedinbot;Password=${POSTGRES_PASSWORD}
 
   # Console service (for local development with interactive prompt)
   linkedinbot:

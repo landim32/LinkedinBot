@@ -119,6 +119,44 @@ public class BotServiceTest
     }
 
     [Fact]
+    public async Task PauseAsync_ShouldReturnAPausedAtWithMicrosecondPrecision_AndKeepItWhenPausingAgain()
+    {
+        // Arrange: an in-memory state, as the repository would keep it between requests.
+        // Postgres keeps microseconds; a tick-precise PausedAt would come back different after the round trip.
+        BotState? stored = null;
+        _states.Setup(r => r.GetAsync()).ReturnsAsync(() => stored);
+        _states.Setup(r => r.InsertAsync(It.IsAny<BotState>())).Callback<BotState>(s => stored = s);
+
+        // Act
+        var paused = await _sut.PauseAsync();
+        var pausedAgain = await _sut.PauseAsync();
+
+        // Assert
+        Assert.True(paused.Paused);
+        Assert.NotNull(paused.PausedAt);
+        Assert.Equal(0, paused.PausedAt.Value.Ticks % 10);
+        Assert.Equal(paused.PausedAt, pausedAgain.PausedAt);
+        _states.Verify(r => r.InsertAsync(It.IsAny<BotState>()), Times.Once);
+        _states.Verify(r => r.UpdateAsync(It.IsAny<BotState>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PauseAsync_ShouldSetAPausedAtWithMicrosecondPrecision_WhenItWasRunning()
+    {
+        // Arrange
+        var state = new BotState { BotStateId = 1, UserId = 5, Paused = false };
+        _states.Setup(r => r.GetAsync()).ReturnsAsync(state);
+
+        // Act
+        var status = await _sut.PauseAsync();
+
+        // Assert
+        Assert.NotNull(status.PausedAt);
+        Assert.Equal(0, status.PausedAt.Value.Ticks % 10);
+        Assert.Equal(state.PausedAt, status.PausedAt);
+    }
+
+    [Fact]
     public async Task ResumeAsync_ShouldClearThePause()
     {
         // Arrange

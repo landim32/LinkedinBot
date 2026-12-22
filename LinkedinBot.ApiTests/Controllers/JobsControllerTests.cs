@@ -68,7 +68,16 @@ public class JobsControllerTests
     {
         var token = await NewUserTokenAsync();
 
-        var response = await Request(token, $"{PATH}?{query}").GetAsync();
+        // The query must go through SetQueryParam: concatenating "?..." to the path makes Flurl encode the "?"
+        // as part of the path segment, and the API answers 404 for an unknown route instead of 400.
+        var request = Request(token);
+        foreach (var pair in query.Split('&'))
+        {
+            var parts = pair.Split('=', 2);
+            request.SetQueryParam(parts[0], parts[1]);
+        }
+
+        var response = await request.GetAsync();
 
         response.StatusCode.Should().Be(400);
     }
