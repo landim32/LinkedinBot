@@ -5,7 +5,7 @@
 
 **Tests**: obrigatórios (constitution v3.0.2 e FR-018). Unitários e de navegador em `LinkedinBot.Tests`; contrato em `LinkedinBot.ApiTests`.
 
-**Situação em 2026-12-22**: todos os testes automatizados foram executados no Docker (ver `quickstart.md`). T043 está incompleta: o Worker rodou com a conta real, mas nenhuma vaga chegou ao formulário; no CloudWorker, com o envio bloqueado, um formulário real foi preenchido até o botão de envio, e faltam o descarte e a gravação de `ManualPending` (ver `quickstart.md`).
+**Situação em 2026-12-22**: todos os testes automatizados foram executados no Docker (ver `quickstart.md`). T043 está parcial: o bot local preencheu e descartou 2 formulários reais, com o envio bloqueado; falta ver o CloudWorker travar num formulário real e gravar `ManualPending` (motivo, etapa, perguntas e rascunho) (ver `quickstart.md`).
 
 **Organization**: uma fase por user story. 🔒 = precisa de autorização explícita do usuário (execução com conta real, commit, push, PR). **Nunca fazer merge.**
 
