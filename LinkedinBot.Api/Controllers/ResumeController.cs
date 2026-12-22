@@ -56,7 +56,10 @@ public class ResumeController : LinkedinBotControllerBase
 
     /// <summary>Downloads the PDF as an attachment.</summary>
     [HttpGet("file")]
-    [Produces("application/pdf")]
+    // Not [Produces("application/pdf")]: that filter also applies to the { message } error body, which cannot be
+    // formatted as PDF, so a 404 became 406. Only the success response is documented as application/pdf.
+    [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK, "application/pdf")]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public Task<IActionResult> Download(CancellationToken cancellationToken) =>
         Execute(async () =>
         {
