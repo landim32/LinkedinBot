@@ -112,6 +112,7 @@ public class SaasDbContext : DbContext
             entity.Property(e => e.AiMessage).HasColumnName("ai_message").HasMaxLength(UserJob.AI_MESSAGE_MAX_LENGTH);
             entity.Property(e => e.KeyMatchingSkills).HasColumnName("key_matching_skills").HasMaxLength(UserJob.SKILLS_MAX_LENGTH);
             entity.Property(e => e.MissingRequirements).HasColumnName("missing_requirements").HasMaxLength(UserJob.SKILLS_MAX_LENGTH);
+            entity.Property(e => e.ExternalApplyUrl).HasColumnName("external_apply_url").HasMaxLength(ExternalApplyUrl.MAX_LENGTH);
             entity.Property(e => e.ProcessingAttempts).HasColumnName("processing_attempts").HasDefaultValue(0).ValueGeneratedNever().IsRequired();
             entity.Property(e => e.PendingReasonCode).HasColumnName("pending_reason_code");
             entity.Property(e => e.PendingStep).HasColumnName("pending_step");

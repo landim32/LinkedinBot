@@ -453,6 +453,11 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("discard_unconfirmed");
 
+                    b.Property<string>("ExternalApplyUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("external_apply_url");
+
                     b.Property<DateTime>("FoundAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("found_at");

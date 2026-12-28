@@ -354,4 +354,14 @@ public class SaasDbContextTest
         var index = question.GetIndexes().Single(i => i.GetDatabaseName() == "ix_job_unanswered_questions_user_job_id_position");
         Assert.True(index.IsUnique);
     }
+
+    [Fact]
+    public void Model_ShouldStoreTheExternalApplyUrl()
+    {
+        var job = BuildPostgresModel().FindEntityType(typeof(UserJob))!;
+        var url = job.FindProperty(nameof(UserJob.ExternalApplyUrl))!;
+
+        Assert.Equal(("external_apply_url", "character varying(2048)", true),
+            (url.GetColumnName(StoreObjectIdentifier.Table("user_jobs", SaasDbContext.Schema)), url.GetColumnType(), url.IsNullable));
+    }
 }

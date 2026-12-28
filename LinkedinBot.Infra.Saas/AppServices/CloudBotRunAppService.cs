@@ -32,7 +32,13 @@ public class CloudBotRunAppService : ICloudBotRunAppService
     private readonly IBrowserPoolAppService _browsers;
     private readonly IServiceScopeFactory _scopes;
     private readonly CloudBrowserSettings _settings;
+    private readonly BotQueueSettings _queue;
     private readonly ILogger<CloudBotRunAppService> _logger;
+
+    /// <summary>Share of the run timeout after which no more external jobs are started.</summary>
+    private const double EXTERNAL_SEARCH_TIME_SHARE = 0.8;
+
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>Root of the per-run temporary folders (tests point it elsewhere).</summary>
     internal string TempRoot { get; set; } = Path.Combine(Path.GetTempPath(), "linkedinbot-cloud");
@@ -45,6 +51,7 @@ public class CloudBotRunAppService : ICloudBotRunAppService
         IBrowserPoolAppService browsers,
         IServiceScopeFactory scopes,
         IOptions<CloudBrowserSettings> settings,
+        IOptions<BotQueueSettings> queue,
         ILogger<CloudBotRunAppService> logger)
     {
         _searches = searches;
@@ -54,11 +61,14 @@ public class CloudBotRunAppService : ICloudBotRunAppService
         _browsers = browsers;
         _scopes = scopes;
         _settings = settings.Value;
+        _queue = queue.Value;
         _logger = logger;
     }
 
     public async Task<CloudBotRunResult> RunAsync(long searchPreferenceId, CancellationToken cancellationToken)
     {
+        // Counted from here: waiting for a free browser is part of the run's time.
+        var externalDeadline = Clock.GetUtcNow() + TimeSpan.FromMinutes(_queue.RunTimeoutMinutes * EXTERNAL_SEARCH_TIME_SHARE);
         var userId = _currentUser.UserId;
         if (userId <= 0)
             throw new InvalidOperationException("The cloud bot run needs the job's user to be set.");
@@ -94,7 +104,7 @@ public class CloudBotRunAppService : ICloudBotRunAppService
                 await using var scope = _scopes.CreateAsyncScope();
                 scope.ServiceProvider.GetRequiredService<ICurrentUserContext>().SetUser(userId);
                 scope.ServiceProvider.GetRequiredService<CloudRunContext>()
-                    .Configure(search, resumeMarkdown, credentials, resumePdfPath, _settings);
+                    .Configure(search, resumeMarkdown, credentials, resumePdfPath, _settings, externalDeadline, Clock);
 
                 var cycle = scope.ServiceProvider.GetRequiredService<CloudBotCycleAppService>();
                 result = await cycle.RunAsync(browser.Page, search, runToken.Token);

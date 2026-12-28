@@ -29,6 +29,12 @@ public class CloudBrowserSettings
     /// <summary>Most form steps per application (the local bot's JobSearch:MaxFormSteps).</summary>
     public int MaxFormSteps { get; set; } = 20;
 
+    /// <summary>Most new external jobs a run takes from the second search (without the Easy Apply filter).</summary>
+    public int MaxExternalJobsPerRun { get; set; } = 10;
+
+    /// <summary>Most result pages read by the second search.</summary>
+    public int MaxExternalPages { get; set; } = 3;
+
     /// <summary>
     /// Chromium's own sandbox. Needs a non-root user (and, in a container, Chromium's seccomp profile); with false the
     /// container is the only isolation boundary between the browser and the host.

@@ -17,6 +17,8 @@ public class CloudRunContext
     private LinkedInSettings? _linkedIn;
     private ResumeSettings? _resume;
     private string? _resumeMarkdown;
+    private TimeProvider _clock = TimeProvider.System;
+    private DateTimeOffset _externalSearchDeadline = DateTimeOffset.MaxValue;
 
     public bool IsConfigured => _jobSearch is not null;
 
@@ -28,9 +30,30 @@ public class CloudRunContext
     /// <summary>True when the user stored e-mail/password (the login flow can run).</summary>
     public bool HasCredentials => !string.IsNullOrEmpty(LinkedIn.Email) && !string.IsNullOrEmpty(LinkedIn.Password);
 
+    /// <summary>Most new external jobs of the second search.</summary>
+    public int MaxExternalJobs { get; private set; }
+
+    /// <summary>Most result pages of the second search.</summary>
+    public int MaxExternalPages { get; private set; }
+
+    /// <summary>False once the run is too close to its timeout to start more external jobs.</summary>
+    public bool HasTimeForExternalJobs => _clock.GetUtcNow() < _externalSearchDeadline;
+
+    /// <summary>
+    /// Starts collecting external jobs with half of the time left, so the other half can process them. The result tells
+    /// whether the collection's time is over.
+    /// </summary>
+    public Func<bool> StartExternalCollection()
+    {
+        var now = _clock.GetUtcNow();
+        var end = now + (_externalSearchDeadline - now) / 2;
+        return () => _clock.GetUtcNow() >= end;
+    }
+
     /// <param name="resumePdfPath">The user's PDF written for this run (Easy Apply upload), or null for no upload.</param>
     public void Configure(SearchPreference search, string resumeMarkdown, LinkedInCredentials? credentials,
-        string? resumePdfPath, CloudBrowserSettings settings)
+        string? resumePdfPath, CloudBrowserSettings settings, DateTimeOffset? externalSearchDeadline = null,
+        TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(search);
         ArgumentNullException.ThrowIfNull(settings);
@@ -59,6 +82,10 @@ public class CloudRunContext
         };
         _resume = new ResumeSettings { MarkdownPath = string.Empty, PdfPath = resumePdfPath ?? string.Empty };
         _resumeMarkdown = resumeMarkdown;
+        MaxExternalJobs = settings.MaxExternalJobsPerRun;
+        MaxExternalPages = settings.MaxExternalPages;
+        _externalSearchDeadline = externalSearchDeadline ?? DateTimeOffset.MaxValue;
+        _clock = clock ?? TimeProvider.System;
     }
 
     private static InvalidOperationException NotConfigured() =>

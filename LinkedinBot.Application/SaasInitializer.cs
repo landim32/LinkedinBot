@@ -223,6 +223,7 @@ public static class SaasInitializer
     private static void AddCloudRunSettings(IServiceCollection services)
     {
         services.AddScoped<CloudRunContext>();
+        services.AddTransient<IExternalApplyUrlAppService, ExternalApplyUrlAppService>();
         services.AddScoped<IOptions<JobSearchSettings>>(sp => Options.Create(sp.GetRequiredService<CloudRunContext>().JobSearch));
         services.AddScoped<IOptions<LinkedInSettings>>(sp => Options.Create(sp.GetRequiredService<CloudRunContext>().LinkedIn));
         services.AddScoped<IOptions<ResumeSettings>>(sp => Options.Create(sp.GetRequiredService<CloudRunContext>().Resume));
@@ -252,6 +253,10 @@ public static class SaasInitializer
             throw new InvalidOperationException("CloudBrowser:MaxApplicationsPerRun must be at least 1.");
         if (settings.MaxFormSteps < 1)
             throw new InvalidOperationException("CloudBrowser:MaxFormSteps must be at least 1.");
+        if (settings.MaxExternalJobsPerRun < 1)
+            throw new InvalidOperationException("CloudBrowser:MaxExternalJobsPerRun must be at least 1.");
+        if (settings.MaxExternalPages < 1)
+            throw new InvalidOperationException("CloudBrowser:MaxExternalPages must be at least 1.");
     }
 
     /// <summary>Fail fast on a BotQueue section that would break the queue.</summary>

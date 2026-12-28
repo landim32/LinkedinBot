@@ -239,4 +239,28 @@ public class SaasUserJobRepositoryTest : IDisposable
         Assert.Empty(await repository.ListUnansweredQuestionsAsync(job.UserJobId));
         Assert.Single(await repository.ListTransitionsAsync(job.UserJobId));
     }
+
+    [Fact]
+    public async Task UpdateAsync_ShouldSaveTheExternalApplyUrlWithTheTransition_AndRestoreItWhenSavingFails()
+    {
+        // Arrange
+        var inserted = await InsertAsync(_alice, "https://jobs/1", JobStatus.Analyzed);
+        await using var context = _database.CreateContext(_alice);
+        var repository = new SaasUserJobRepository(context);
+        var job = (await repository.GetByIdAsync(inserted.UserJobId))!;
+
+        // Act: the second save fails (required title missing)
+        job.Status = JobStatus.ManualPending;
+        job.ExternalApplyUrl = "https://example.com/apply";
+        await repository.UpdateAsync(job, new JobStatusTransition { ToStatus = JobStatus.ManualPending, CreatedAt = NOW });
+        job.ExternalApplyUrl = "https://example.com/other";
+        job.Title = null!;
+        var exception = await Record.ExceptionAsync(() => repository.UpdateAsync(job));
+
+        // Assert
+        Assert.IsType<DbUpdateException>(exception);
+        Assert.Equal("https://example.com/apply", job.ExternalApplyUrl);
+        await using var reader = _database.CreateContext(_alice);
+        Assert.Equal("https://example.com/apply", reader.UserJobs.AsNoTracking().Single().ExternalApplyUrl);
+    }
 }

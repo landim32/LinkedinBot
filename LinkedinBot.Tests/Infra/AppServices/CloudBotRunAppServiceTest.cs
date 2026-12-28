@@ -16,6 +16,8 @@ using Microsoft.Extensions.Options;
 using Microsoft.Playwright;
 using Moq;
 
+using LinkedinBot.Tests.Helpers;
+
 namespace LinkedinBot.Tests.Infra.AppServices;
 
 public class CloudBotRunAppServiceTest : IDisposable
@@ -75,13 +77,14 @@ public class CloudBotRunAppServiceTest : IDisposable
         {
             _configuredRun = sp.GetRequiredService<CloudRunContext>();
             return new CloudBotCycleAppService(Mock.Of<ILinkedInAuthAppService>(), _search.Object, Mock.Of<ILinkedInApplyAppService>(),
-                Mock.Of<IJobAnalyzerService>(), new CloudJobRoutingService(), Mock.Of<IJobTrackingService>(),
+                Mock.Of<IExternalApplyUrlAppService>(), Mock.Of<IJobAnalyzerService>(), new CloudJobRoutingService(), Mock.Of<IJobTrackingService>(),
                 _configuredRun, NullLogger<CloudBotCycleAppService>.Instance);
         });
         _provider = services.BuildServiceProvider();
 
         _sut = new CloudBotRunAppService(_searches.Object, _resumes.Object, _sessions.Object, _currentUser.Object, _browsers.Object,
             _provider.GetRequiredService<IServiceScopeFactory>(), Options.Create(new CloudBrowserSettings()),
+            Options.Create(new BotQueueSettings()),
             NullLogger<CloudBotRunAppService>.Instance)
         {
             TempRoot = _tempRoot
@@ -322,5 +325,25 @@ public class CloudBotRunAppServiceTest : IDisposable
         // Assert
         Assert.Equal(BotRun.REASON_LINKEDIN_LOGIN_FAILED, result.SkipReason);
         _sessions.Verify(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(23, 1)]
+    [InlineData(25, 0)]
+    public async Task RunAsync_ShouldCountTheExternalSearchDeadline_FromBeforeTheWaitForABrowser(int minutesWaiting, int searches)
+    {
+        // Arrange: the default run timeout is 30 minutes, so the second search has 24
+        var clock = new ManualTimeProvider();
+        _sut.Clock = clock;
+        _browsers.Setup(b => b.AcquireAsync(USER_ID, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(() => clock.Advance(TimeSpan.FromMinutes(minutesWaiting)))
+            .ReturnsAsync(_browser.Object);
+
+        // Act
+        await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
+
+        // Assert
+        _search.Verify(s => s.CollectAllKindsAsync(_page.Object, 3, It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
+            It.IsAny<CancellationToken>()), Times.Exactly(searches));
     }
 }

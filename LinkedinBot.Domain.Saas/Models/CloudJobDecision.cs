@@ -10,9 +10,16 @@ public enum CloudJobAction
     Dismiss = 2,
 
     /// <summary>Compatible but external: <see cref="JobStatus.ManualPending"/> (the cloud never applies outside LinkedIn).</summary>
-    Skip = 3
+    Skip = 3,
+
+    /// <summary>Compatible but how to apply is unknown: counts an attempt and is read again by a later run.</summary>
+    Retry = 4
 }
 
 /// <summary>Decision for one analyzed job: the action, the status it moves to and the reason to record.</summary>
 public record CloudJobDecision(
-    CloudJobAction Action, JobStatus Status, string? Reason, PendingReasonCode? PendingReasonCode = null);
+    CloudJobAction Action, JobStatus Status, string? Reason, PendingReasonCode? PendingReasonCode = null)
+{
+    /// <summary>Address read for an external job, before it is validated and stored.</summary>
+    public string? ExternalApplyUrl { get; init; }
+}

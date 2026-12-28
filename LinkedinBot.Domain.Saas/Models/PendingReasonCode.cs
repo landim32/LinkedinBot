@@ -11,5 +11,8 @@ public enum PendingReasonCode
     AnswersRejected = 3,
     StepLimitReached = 4,
     RepeatedTechnicalError = 5,
-    SubmissionUnconfirmed = 6
+    SubmissionUnconfirmed = 6,
+
+    /// <summary>The bot could not tell how to apply (Easy Apply or external site).</summary>
+    UnknownApplyKind = 7
 }

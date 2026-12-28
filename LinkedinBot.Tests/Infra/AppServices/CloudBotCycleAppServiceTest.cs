@@ -24,6 +24,7 @@ public class CloudBotCycleAppServiceTest
     private readonly Mock<ILinkedInAuthAppService> _auth = new();
     private readonly Mock<ILinkedInSearchAppService> _search = new();
     private readonly Mock<ILinkedInApplyAppService> _apply = new();
+    private readonly Mock<IExternalApplyUrlAppService> _applyUrls = new();
     private readonly Mock<IJobAnalyzerService> _analyzer = new();
     private readonly InMemoryUserJobRepository _jobs = new();
     private readonly Mock<IPage> _page = new();
@@ -39,11 +40,16 @@ public class CloudBotCycleAppServiceTest
     }
 
     /// <summary>The cycle as resolved in a run scope: the run context configured with the user's settings.</summary>
-    private CloudBotCycleAppService CreateSut(IJobTrackingService? tracking = null, ILogger<CloudBotCycleAppService>? logger = null)
+    private CloudBotCycleAppService CreateSut(IJobTrackingService? tracking = null, ILogger<CloudBotCycleAppService>? logger = null,
+        CloudRunContext? run = null)
     {
-        var run = new CloudRunContext();
-        run.Configure(_searchPreference, "# CV", _credentials, null, new CloudBrowserSettings { MaxApplicationsPerRun = _maxApplications });
-        return new CloudBotCycleAppService(_auth.Object, _search.Object, _apply.Object, _analyzer.Object,
+        if (run is null)
+        {
+            run = new CloudRunContext();
+            run.Configure(_searchPreference, "# CV", _credentials, null, new CloudBrowserSettings { MaxApplicationsPerRun = _maxApplications });
+        }
+        return new CloudBotCycleAppService(_auth.Object, _search.Object, _apply.Object, _applyUrls.Object,
+            _analyzer.Object,
             new CloudJobRoutingService(), tracking ?? new JobTrackingService(_jobs, NullLogger<JobTrackingService>.Instance),
             run, logger ?? NullLogger<CloudBotCycleAppService>.Instance)
         {
@@ -53,7 +59,7 @@ public class CloudBotCycleAppServiceTest
     }
 
     private static JobListing Job(int id, bool easyApply = true) =>
-        new() { JobUrl = $"https://www.linkedin.com/jobs/view/{id}/", Title = $"Job {id}", Company = "ACME", IsEasyApply = easyApply };
+        new() { JobUrl = $"https://www.linkedin.com/jobs/view/{id}/", Title = $"Job {id}", Company = "ACME", Kind = easyApply ? ApplyKind.EasyApply : ApplyKind.External };
 
     private void Found(params JobListing[] jobs) => _search.Setup(s => s.CollectJobsAsync(_page.Object)).ReturnsAsync(jobs.ToList());
 
@@ -146,6 +152,76 @@ public class CloudBotCycleAppServiceTest
         // Unrecognized forms are skipped in the cloud: no interactive callback.
         _apply.Verify(a => a.TryApplyAsync(_page.Object, easyApply), Times.Once);
         _analyzer.Verify(a => a.EvaluateJobAsync(It.IsAny<JobListing>()), Times.Never);
+    }
+
+    private static JobListing UnknownJob(int id)
+    {
+        var job = Job(id);
+        job.Kind = ApplyKind.None;
+        return job;
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldRouteTheThreeKinds_InTheSameRun()
+    {
+        // Arrange
+        var easy = Job(1);
+        var external = Job(2, easyApply: false);
+        var unknown = UnknownJob(3);
+        Found(easy, external, unknown);
+        Analyzed(easy, true);
+        Analyzed(external, true);
+        Analyzed(unknown, true);
+        _apply.Setup(a => a.TryApplyAsync(_page.Object, easy)).ReturnsAsync(SENT);
+
+        // Act
+        await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(JobStatus.Applied, Stored(easy).Status);
+        Assert.Equal(JobStatus.ManualPending, Stored(external).Status);
+        Assert.Equal(PendingReasonCode.ExternalApplication, Stored(external).PendingReasonCode);
+        Assert.Equal(JobStatus.Analyzed, Stored(unknown).Status);
+        Assert.Equal(1, Stored(unknown).ProcessingAttempts);
+    }
+
+    [Theory]
+    [InlineData(ApplyKind.External, JobStatus.ManualPending)]
+    [InlineData(ApplyKind.None, JobStatus.AutoApply)]
+    public async Task RunAsync_ShouldNotApply_ToAnAutoApplyJobThatIsNoLongerEasyApply(ApplyKind kind, JobStatus expected)
+    {
+        // Arrange: an earlier run left it in AutoApply
+        var job = Job(1);
+        job.Kind = kind;
+        Found(job);
+        _jobs.Jobs.Add(new UserJob { UserJobId = 100, UserId = 5, JobUrl = job.JobUrl, Status = JobStatus.AutoApply, ShouldApply = true });
+
+        // Act
+        await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(expected, Stored(job).Status);
+        _apply.Verify(a => a.TryApplyAsync(It.IsAny<IPage>(), It.IsAny<JobListing>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldAskTheUser_AfterThreeRunsWithoutKnowingHowToApply()
+    {
+        // Arrange
+        var job = UnknownJob(1);
+        Found(job);
+        Analyzed(job, true);
+
+        // Act
+        for (var run = 0; run < UserJob.MAX_PROCESSING_ATTEMPTS; run++)
+            await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert: one AI analysis only, never treated as external
+        Assert.Equal(JobStatus.ManualPending, Stored(job).Status);
+        Assert.Equal(PendingReasonCode.UnknownApplyKind, Stored(job).PendingReasonCode);
+        Assert.Equal([JobStatus.Found, JobStatus.Analyzed, JobStatus.ManualPending], _jobs.StatusesOf(job.JobUrl));
+        _analyzer.Verify(a => a.EvaluateJobAsync(job, 0.75), Times.Once);
+        _apply.Verify(a => a.TryApplyAsync(It.IsAny<IPage>(), It.IsAny<JobListing>()), Times.Never);
     }
 
     [Fact]
@@ -512,4 +588,246 @@ public class CloudBotCycleAppServiceTest
     [InlineData("not a url", false)]
     public void IsFeed_ShouldOnlyAcceptTheLinkedInFeed(string url, bool expected) =>
         Assert.Equal(expected, CloudBotCycleAppService.IsFeed(url));
+
+    [Theory]
+    [InlineData("https://example.com/apply")]
+    [InlineData(null)]
+    public async Task RunAsync_ShouldStoreTheAddressOfACompatibleExternalJob(string? url)
+    {
+        var external = Job(1, easyApply: false);
+        var incompatible = Job(2, easyApply: false);
+        Found(external, incompatible);
+        Analyzed(external, true);
+        Analyzed(incompatible, false);
+        _applyUrls.Setup(a => a.GetApplyUrlAsync(_page.Object, external, It.IsAny<CancellationToken>())).ReturnsAsync(url);
+
+        await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        Assert.Equal(JobStatus.ManualPending, Stored(external).Status);
+        Assert.Equal(url, Stored(external).ExternalApplyUrl);
+        _applyUrls.Verify(a => a.GetApplyUrlAsync(_page.Object, incompatible, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldRouteAgainWithoutANewAnalysis_WhenCancelledWhileReadingTheAddress()
+    {
+        using var closed = new CancellationTokenSource();
+        var job = Job(1, easyApply: false);
+        Found(job);
+        Analyzed(job, true);
+        _applyUrls.Setup(a => a.GetApplyUrlAsync(_page.Object, job, It.IsAny<CancellationToken>()))
+            .Callback(closed.Cancel).ReturnsAsync((string?)null);
+
+        var exception = await Record.ExceptionAsync(() => CreateSut().RunAsync(_page.Object, _searchPreference, closed.Token));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(exception);
+        Assert.Equal(JobStatus.Analyzed, Stored(job).Status);
+
+        _applyUrls.Setup(a => a.GetApplyUrlAsync(_page.Object, job, It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://example.com/apply");
+        await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        Assert.Equal(JobStatus.ManualPending, Stored(job).Status);
+        Assert.Equal("https://example.com/apply", Stored(job).ExternalApplyUrl);
+        _analyzer.Verify(a => a.EvaluateJobAsync(job, 0.75), Times.Once);
+    }
+
+    /// <summary>The search without the filter gives these jobs, honoring the skip question like the real one.</summary>
+    private List<string> Unfiltered(params JobListing[] jobs)
+    {
+        var opened = new List<string>();
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((IPage _, int _, Func<string, Task<bool>> shouldSkip, Func<bool> shouldStop, CancellationToken _) => Give(shouldSkip, shouldStop));
+        return opened;
+
+        async IAsyncEnumerable<JobListing> Give(Func<string, Task<bool>> shouldSkip, Func<bool> shouldStop)
+        {
+            foreach (var job in jobs)
+            {
+                if (shouldStop())
+                    yield break;
+                if (await shouldSkip(job.JobUrl))
+                    continue;
+                opened.Add(job.JobUrl);
+                yield return job;
+            }
+        }
+    }
+
+    private static JobListing External(int id) => Job(id, easyApply: false);
+
+    private Task<CloudBotRunResult> RunCycleAsync() =>
+        CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+    private void Track(JobListing listing, JobStatus status) => _jobs.Jobs.Add(new UserJob
+    {
+        UserJobId = 1000 + _jobs.Jobs.Count, UserId = 5, JobUrl = listing.JobUrl, Status = status, ShouldApply = true
+    });
+
+    [Fact]
+    public async Task RunAsync_ShouldApplyFirst_ThenHandleTheExternalJobs_OutsideTheApplicationLimit()
+    {
+        // Arrange: the limit of applications is already used by the first search
+        var easy = Job(1);
+        var external = External(2);
+        Found(easy);
+        Unfiltered(external);
+        Analyzed(easy, true);
+        Analyzed(external, true);
+        _maxApplications = 1;
+        var order = new List<string>();
+        _apply.Setup(a => a.TryApplyAsync(_page.Object, easy)).Callback(() => order.Add("apply")).ReturnsAsync(SENT);
+        _applyUrls.Setup(a => a.GetApplyUrlAsync(_page.Object, external, It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("url")).ReturnsAsync("https://example.com/apply");
+
+        // Act
+        await RunCycleAsync();
+
+        // Assert
+        Assert.Equal(["apply", "url"], order);
+        Assert.Equal(JobStatus.ManualPending, Stored(external).Status);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotLetFinishedJobsUseTheLimitOfNewExternalOnes()
+    {
+        // Arrange: 10 jobs waiting for the user at the top, then more new ones than the limit
+        var waiting = Enumerable.Range(1, 10).Select(External).ToList();
+        waiting.ForEach(j => Track(j, JobStatus.ManualPending));
+        var news = Enumerable.Range(11, 12).Select(External).ToList();
+        var halfWay = External(30);
+        Track(halfWay, JobStatus.Analyzed);
+        Found();
+        var opened = Unfiltered([.. waiting, halfWay, .. news]);
+        news.ForEach(j => Analyzed(j, true));
+
+        // Act
+        await RunCycleAsync();
+
+        // Assert: the half-way one is resumed without counting; finished ones are not opened nor analyzed
+        Assert.Equal([halfWay.JobUrl, .. news.Take(10).Select(j => j.JobUrl)], opened);
+        Assert.Equal(JobStatus.ManualPending, Stored(halfWay).Status);
+        Assert.Equal(JobStatus.ManualPending, Stored(news[9]).Status);
+        _analyzer.Verify(a => a.EvaluateJobAsync(It.IsAny<JobListing>(), It.IsAny<double>()), Times.Exactly(10));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldIgnoreEasyApplyAndNewUnknownJobs_InTheSecondSearch()
+    {
+        Found();
+        Unfiltered(Job(1), UnknownJob(2));
+
+        await RunCycleAsync();
+
+        Assert.Empty(_jobs.Jobs);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldCountOneAttemptPerRun_ForAJobSeenByBothSearches()
+    {
+        var job = UnknownJob(1);
+        Found(job);
+        var opened = Unfiltered(job);
+        Analyzed(job, true);
+
+        await RunCycleAsync();
+
+        Assert.Empty(opened);
+        Assert.Equal(1, Stored(job).ProcessingAttempts);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldEndAsDone_WhenTheSecondSearchFails()
+    {
+        var easy = Job(1);
+        Found(easy);
+        Analyzed(easy, true);
+        _apply.Setup(a => a.TryApplyAsync(_page.Object, easy)).ReturnsAsync(SENT);
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
+                It.IsAny<CancellationToken>()))
+            .Throws(new PlaywrightException(SECRET_DETAIL));
+
+        var result = await RunCycleAsync();
+
+        Assert.Null(result.SkipReason);
+        Assert.Equal(JobStatus.Applied, Stored(easy).Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAsync_ShouldStartNoExternalJob_AfterTheDeadline(bool expiresDuringTheSearch)
+    {
+        // Arrange
+        var clock = new ManualTimeProvider();
+        var run = new CloudRunContext();
+        run.Configure(_searchPreference, "# CV", null, null, new CloudBrowserSettings(), clock.GetUtcNow().AddMinutes(1), clock);
+        var first = External(1);
+        var second = External(2);
+        Found();
+        var opened = Unfiltered(first, second);
+        Analyzed(first, true);
+        if (expiresDuringTheSearch)
+            _applyUrls.Setup(a => a.GetApplyUrlAsync(_page.Object, first, It.IsAny<CancellationToken>()))
+                .Callback(() => clock.Advance(TimeSpan.FromMinutes(2))).ReturnsAsync((string?)null);
+        else
+            clock.Advance(TimeSpan.FromMinutes(2));
+
+        // Act
+        await CreateSut(run: run).RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(expiresDuringTheSearch ? 2 : 0, opened.Count);
+        // The second one was collected in time: it is kept for the next run.
+        Assert.Equal(expiresDuringTheSearch ? [JobStatus.ManualPending, JobStatus.Found] : [], _jobs.Jobs.Select(j => j.Status));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldCollectForHalfOfTheTimeLeft_AndProcessWhatItCollected()
+    {
+        // Arrange: 10 minutes left; opening each job takes 3
+        var clock = new ManualTimeProvider();
+        var run = new CloudRunContext();
+        run.Configure(_searchPreference, "# CV", null, null, new CloudBrowserSettings(), clock.GetUtcNow().AddMinutes(10), clock);
+        var jobs = Enumerable.Range(1, 4).Select(External).ToList();
+        jobs.ForEach(j => Analyzed(j, true));
+        Found();
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((IPage _, int _, Func<string, Task<bool>> _, Func<bool> shouldStop, CancellationToken _) => Give(shouldStop));
+
+        // Act
+        await CreateSut(run: run).RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal([JobStatus.ManualPending, JobStatus.ManualPending], _jobs.Jobs.Select(j => j.Status));
+
+        async IAsyncEnumerable<JobListing> Give(Func<bool> shouldStop)
+        {
+            foreach (var job in jobs)
+            {
+                if (shouldStop())
+                    yield break;
+                await Task.Yield();
+                clock.Advance(TimeSpan.FromMinutes(3));
+                yield return job;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldPropagateACancellationDuringTheSecondSearch()
+    {
+        using var closed = new CancellationTokenSource();
+        Found();
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
+                It.IsAny<CancellationToken>()))
+            .Callback(closed.Cancel)
+            .Throws(new PlaywrightException("Target page, context or browser has been closed"));
+
+        var exception = await Record.ExceptionAsync(() => CreateSut().RunAsync(_page.Object, _searchPreference, closed.Token));
+
+        Assert.IsType<PlaywrightException>(exception);
+    }
 }

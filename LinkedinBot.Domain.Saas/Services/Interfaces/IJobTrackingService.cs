@@ -9,6 +9,9 @@ namespace LinkedinBot.Domain.Saas.Services.Interfaces;
 /// </summary>
 public interface IJobTrackingService
 {
+    /// <summary>The job already tracked for this URL, or null.</summary>
+    Task<UserJob?> FindAsync(string jobUrl);
+
     /// <summary>The job already tracked for this URL, or a new one in <see cref="JobStatus.Found"/>.</summary>
     Task<UserJob> TrackFoundAsync(JobListing listing, long searchPreferenceId);
 
@@ -16,9 +19,19 @@ public interface IJobTrackingService
     /// <exception cref="InvalidJobTransitionException">The job is not Found.</exception>
     Task RecordAnalysisAsync(UserJob job, bool shouldApply, CompatibilityResult compatibility);
 
-    /// <summary>Analyzed → the status of the routing decision (Incompatible, AutoApply or ManualPending).</summary>
-    /// <exception cref="InvalidJobTransitionException">The job is not Analyzed.</exception>
+    /// <summary>
+    /// Analyzed → the status of the routing decision (Incompatible, AutoApply or ManualPending); also
+    /// AutoApply → ManualPending when a job left half-way turns out to be external.
+    /// </summary>
+    /// <exception cref="InvalidJobTransitionException">Neither case.</exception>
     Task RecordDecisionAsync(UserJob job, CloudJobDecision decision);
+
+    /// <summary>
+    /// How to apply could not be read: counts the attempt, keeping the status, and at
+    /// <see cref="UserJob.MAX_PROCESSING_ATTEMPTS"/> moves to ManualPending.
+    /// </summary>
+    /// <exception cref="InvalidJobTransitionException">The job is not Analyzed nor AutoApply.</exception>
+    Task RecordUnknownApplyKindAsync(UserJob job);
 
     /// <summary>
     /// Records how the Easy Apply attempt of an AutoApply job ended: Applied; ManualPending with the reason code, the

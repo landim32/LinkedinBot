@@ -43,7 +43,7 @@ public class UserJobInfo
 
     /// <summary>
     /// Stable code of why the job waits for the user: ExternalApplication, UnrecognizedStep, AnswersRejected,
-    /// StepLimitReached, RepeatedTechnicalError or SubmissionUnconfirmed. Null when it never did.
+    /// StepLimitReached, RepeatedTechnicalError or SubmissionUnconfirmed or UnknownApplyKind. Null when it never did.
     /// </summary>
     public string? PendingReasonCode { get; set; }
 
@@ -52,6 +52,12 @@ public class UserJobInfo
 
     /// <summary>A draft of the application may have been left on LinkedIn.</summary>
     public bool DiscardUnconfirmed { get; set; }
+
+    /// <summary>
+    /// Where to apply on the employer's site (third-party address). Null when the job is not external or it could not be
+    /// read: use <see cref="JobUrl"/>.
+    /// </summary>
+    public string? ExternalApplyUrl { get; set; }
 
     public double? ConfidenceScore { get; set; }
     public string? AiMessage { get; set; }

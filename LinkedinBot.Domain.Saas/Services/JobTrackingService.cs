@@ -24,6 +24,9 @@ public class JobTrackingService : IJobTrackingService
         _logger = logger;
     }
 
+    public Task<UserJob?> FindAsync(string jobUrl) =>
+        _jobs.GetByUrlAsync(Truncate(jobUrl, UserJob.JOB_URL_MAX_LENGTH)!);
+
     public async Task<UserJob> TrackFoundAsync(JobListing listing, long searchPreferenceId)
     {
         ArgumentNullException.ThrowIfNull(listing);
@@ -72,11 +75,44 @@ public class JobTrackingService : IJobTrackingService
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(decision);
-        if (job.Status != JobStatus.Analyzed)
+        // A job left in AutoApply may turn out to be external: it then waits for the user.
+        var stillExternal = job.Status == JobStatus.AutoApply && decision.Status == JobStatus.ManualPending;
+        if (job.Status != JobStatus.Analyzed && !stillExternal)
             throw new InvalidJobTransitionException(job.UserJobId, job.Status, decision.Status);
 
         return ChangeStatusAsync(job, decision.Status, decision.Reason, DateTime.UtcNow,
-            j => j.PendingReasonCode = decision.PendingReasonCode);
+            j =>
+            {
+                j.PendingReasonCode = decision.PendingReasonCode;
+                if (decision.PendingReasonCode == PendingReasonCode.ExternalApplication)
+                    j.ExternalApplyUrl = ExternalApplyUrl.Normalize(decision.ExternalApplyUrl);
+            });
+    }
+
+    public async Task RecordUnknownApplyKindAsync(UserJob job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        if (job.Status is not (JobStatus.Analyzed or JobStatus.AutoApply))
+            throw new InvalidJobTransitionException(job.UserJobId, job.Status, JobStatus.ManualPending);
+
+        var now = DateTime.UtcNow;
+        var attempts = job.ProcessingAttempts + 1;
+        if (attempts >= UserJob.MAX_PROCESSING_ATTEMPTS)
+        {
+            // Compatible, so it is not given up as Failed: the user checks it.
+            await ChangeStatusAsync(job, JobStatus.ManualPending, UserJob.REASON_APPLY_KIND_UNKNOWN, now, j =>
+            {
+                j.ProcessingAttempts = attempts;
+                j.PendingReasonCode = PendingReasonCode.UnknownApplyKind;
+            });
+            return;
+        }
+
+        job.ProcessingAttempts = attempts;
+        job.UpdatedAt = now;
+        await _jobs.UpdateAsync(job);
+        _logger.LogInformation("Job {UserJobId}: apply kind unknown (attempt {Attempt} of {Max}), it stays {Status}.",
+            job.UserJobId, attempts, UserJob.MAX_PROCESSING_ATTEMPTS, job.Status);
     }
 
     public Task RecordApplicationAsync(UserJob job, EasyApplyResult result)

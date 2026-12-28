@@ -154,4 +154,18 @@ public class JobServiceTest
         Assert.False(detail.DiscardUnconfirmed);
         Assert.Empty(detail.UnansweredQuestions);
     }
+
+    [Theory]
+    [InlineData("https://example.com/apply")]
+    [InlineData(null)]
+    public async Task ListAndGetAsync_ShouldReturnTheExternalApplyUrl(string? url)
+    {
+        Add(1, JobStatus.ManualPending).ExternalApplyUrl = url;
+
+        var listed = Assert.Single((await _sut.ListAsync(new JobQueryInfo())).Items);
+        var detail = await _sut.GetAsync(1);
+
+        Assert.Equal(url, listed.ExternalApplyUrl);
+        Assert.Equal(url, detail.ExternalApplyUrl);
+    }
 }

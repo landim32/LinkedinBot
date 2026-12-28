@@ -22,7 +22,7 @@ public class LinkedInApplyAppServiceTest
         <label for="r">Pretensão salarial</label><input id="r" type="text" aria-invalid="true">
         """;
 
-    private static readonly JobListing JOB = new() { Title = "Dev", JobUrl = "https://www.linkedin.com/jobs/view/1/", IsEasyApply = true };
+    private static readonly JobListing JOB = new() { Title = "Dev", JobUrl = "https://www.linkedin.com/jobs/view/1/", Kind = ApplyKind.EasyApply };
 
     private readonly Mock<IChatGptService> _chat = new();
     private readonly ListLogger _log = new();

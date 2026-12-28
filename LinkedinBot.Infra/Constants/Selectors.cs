@@ -23,6 +23,7 @@ public static class Selectors
     // so selectors rely on componentkey / aria-label / data-testid attributes)
     public const string JobCardContainer = "div[role='button'][componentkey^='job-card-component-ref-']";
     public const string JobCardComponentKeyPrefix = "job-card-component-ref-";
+    public const string JobCardByIdFormat = "div[role='button'][componentkey='" + JobCardComponentKeyPrefix + "{0}']";
     public const string JobCardDismissButton = "button[aria-label^='Fechar vaga de']";
 
     // Job detail panel (right side of search results)
@@ -33,7 +34,21 @@ public static class Selectors
     public const string AlreadyAppliedText = "Candidatura enviada";
 
     // Easy Apply
-    public const string EasyApplyButton = "button[aria-label^='Usar a candidatura simplificada'], .jobs-apply-button";
+    public const string ApplyButtonClass = ".jobs-apply-button";
+    public const string EasyApplyButton = "button[aria-label^='Usar a candidatura simplificada'], " + ApplyButtonClass;
+    // Buttons and links of the job panel, classified by their text / aria-label (ApplyButtonClassifier)
+    public const string ApplyActions = "button, a, [role='button']";
+    public const string ExternalApplyButtonText = "Candidatar-se";
+    public const string EasyApplyAriaLabelPrefix = "Usar a candidatura simplificada";
+    public static readonly string[] ApplyActionTextPrefixes =
+        [EasyApplyButtonText, EasyApplyAriaLabelPrefix, ExternalApplyButtonText];
+    // Apply button of a job with a saved Easy Apply draft; too generic alone, so it also needs ApplyButtonClass
+    public const string EasyApplyDraftTextPrefix = "Continuar";
+    // Job page: the external apply button (cloud bot)
+    public const string ExternalApplyByAriaLabel =
+        "a[aria-label^='Candidatar-se']:visible, button[aria-label^='Candidatar-se']:visible";
+    public const string VisibleApplyActions = "button:visible, a:visible, [role='button']:visible";
+    public const string ExternalApplyTextPattern = @"^\s*Candidatar-se";
     // Modern LinkedIn renders Easy Apply as a native <dialog open> (no role attribute); legacy used role='dialog'
     public const string ModalDialog = "dialog[open]:visible, [role='dialog']:visible";
     public const string ModalContent = ".artdeco-modal__content";
@@ -67,9 +82,6 @@ public static class Selectors
     // Generic
     public const string VisibleInput = "input:visible";
     public const string PageBody = "body";
-
-    // Job dismiss (X button on the job card / old detail panel)
-    public const string JobDismissButton = "button[aria-label^='Fechar vaga de'], button[aria-label='Dispensar']";
 
     // Pagination ("Página N" buttons)
     public const string PaginationPageButtonFormat = "button[aria-label='Página {0}']";
