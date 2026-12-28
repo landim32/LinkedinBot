@@ -26,6 +26,7 @@ public class UserJob
     public const string REASON_AUTO_APPLY = "Compatible Easy Apply job: the bot will apply.";
     public const string REASON_NOT_EASY_APPLY = "Not an Easy Apply job: external applications are sent by the user.";
     public const string REASON_APPLIED = "Applied with Easy Apply.";
+    public const string REASON_APPLY_KIND_UNKNOWN = "The bot could not tell how to apply to this job: check it on LinkedIn.";
     /// <summary>No longer written (each cause has its own reason); old jobs may still hold it.</summary>
     public const string REASON_APPLY_FAILED = "The bot could not complete the Easy Apply form: apply manually.";
     public const string REASON_UNRECOGNIZED_STEP = "The bot did not recognize step {0} of the Easy Apply form: apply manually.";
@@ -76,6 +77,9 @@ public class UserJob
 
     /// <summary>A half-filled application may still be saved as a draft on LinkedIn.</summary>
     public bool DiscardUnconfirmed { get; set; }
+
+    /// <summary>Where to apply on the employer's site; only for external jobs, null when it could not be read.</summary>
+    public string? ExternalApplyUrl { get; set; }
 
     public DateTime FoundAt { get; set; }
 

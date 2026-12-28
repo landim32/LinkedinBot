@@ -245,6 +245,8 @@ public class SaasInitializerCloudBotTest
     [InlineData("CloudBrowser:MaxContextMinutes", "30")]
     [InlineData("CloudBrowser:MaxApplicationsPerRun", "0")]
     [InlineData("CloudBrowser:MaxFormSteps", "0")]
+    [InlineData("CloudBrowser:MaxExternalJobsPerRun", "0")]
+    [InlineData("CloudBrowser:MaxExternalPages", "0")]
     public void RegisterCloudBot_ShouldFailFast_OnInvalidBrowserSettings(string key, string value)
     {
         // Arrange (BotQueue:RunTimeoutMinutes defaults to 30: the watchdog must be longer)
@@ -328,6 +330,8 @@ public class SaasInitializerCloudBotTest
         Assert.IsType<SaasChatGptAppService>(scope.ServiceProvider.GetRequiredService<IChatGptService>());
         Assert.Single(services, d => d.ServiceType == typeof(IChatGptService));
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<CloudBotCycleAppService>());
+        Assert.Equal(ServiceLifetime.Transient,
+            Assert.Single(services, d => d.ServiceType == typeof(IExternalApplyUrlAppService)).Lifetime);
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<ILinkedInApplyAppService>());
     }
 

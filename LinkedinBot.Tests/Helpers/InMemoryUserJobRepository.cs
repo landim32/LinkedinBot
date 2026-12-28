@@ -108,11 +108,12 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
 
     private sealed record Saved(JobStatus Status, string? Reason, DateTime UpdatedAt, DateTime? AppliedAt,
         int ProcessingAttempts, bool ShouldApply, double? ConfidenceScore, DateTime? AnalyzedAt,
-        PendingReasonCode? PendingReasonCode, int? PendingStep, bool DiscardUnconfirmed)
+        PendingReasonCode? PendingReasonCode, int? PendingStep, bool DiscardUnconfirmed, string? ExternalApplyUrl)
     {
         public static Saved From(UserJob job) => new(job.Status, job.Reason, job.UpdatedAt, job.AppliedAt,
             job.ProcessingAttempts, job.ShouldApply, job.ConfidenceScore, job.AnalyzedAt,
-            job.PendingReasonCode, job.PendingStep, job.DiscardUnconfirmed);
+            job.PendingReasonCode, job.PendingStep, job.DiscardUnconfirmed,
+            job.ExternalApplyUrl);
 
         public void RestoreTo(UserJob job)
         {
@@ -127,6 +128,7 @@ public sealed class InMemoryUserJobRepository : IUserJobRepository
             job.PendingReasonCode = PendingReasonCode;
             job.PendingStep = PendingStep;
             job.DiscardUnconfirmed = DiscardUnconfirmed;
+            job.ExternalApplyUrl = ExternalApplyUrl;
         }
     }
 }

@@ -63,6 +63,7 @@ public class JobService : IJobService
         info.Location = job.Location;
         info.Status = job.Status.ToString();
         info.Reason = job.Reason;
+        info.ExternalApplyUrl = job.ExternalApplyUrl;
         info.PendingReasonCode = job.PendingReasonCode?.ToString();
         info.PendingStep = job.PendingStep;
         info.DiscardUnconfirmed = job.DiscardUnconfirmed;

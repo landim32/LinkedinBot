@@ -24,6 +24,7 @@ public class CloudBotCycleAppService
     private readonly ILinkedInSearchAppService _search;
     private readonly ILinkedInApplyAppService _apply;
     private readonly IJobAnalyzerService _analyzer;
+    private readonly IExternalApplyUrlAppService _applyUrls;
     private readonly ICloudJobRoutingService _routing;
     private readonly IJobTrackingService _tracking;
     private readonly CloudRunContext _run;
@@ -41,6 +42,7 @@ public class CloudBotCycleAppService
         ILinkedInAuthAppService auth,
         ILinkedInSearchAppService search,
         ILinkedInApplyAppService apply,
+        IExternalApplyUrlAppService applyUrls,
         IJobAnalyzerService analyzer,
         ICloudJobRoutingService routing,
         IJobTrackingService tracking,
@@ -50,6 +52,7 @@ public class CloudBotCycleAppService
         _auth = auth;
         _search = search;
         _apply = apply;
+        _applyUrls = applyUrls;
         _analyzer = analyzer;
         _routing = routing;
         _tracking = tracking;
@@ -90,27 +93,93 @@ public class CloudBotCycleAppService
             if (applied >= maxApplications)
                 break; // the rest keeps its status for the next run
 
-            try
-            {
-                if (await ProcessJobAsync(page, listing, job, search, cancellationToken))
-                    applied++;
-            }
-            catch (InvalidJobTransitionException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                // A bug, not a failure of the job: it keeps its status and attempts (#48).
-                _logger.LogError(ex, "Invalid status change of job {UserJobId}: {From} → {To}.", ex.UserJobId, ex.From, ex.To);
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
-            {
-                // One bad job must not fail the whole run (same as the local Worker). The detail stays in the log;
-                // the job is retried by a later run and only fails after UserJob.MAX_PROCESSING_ATTEMPTS.
-                _logger.LogError(ex, "Error processing job {UserJobId}.", job.UserJobId);
-                await RecordErrorAsync(job);
-            }
+            if (await TryProcessJobAsync(page, listing, job, search, cancellationToken))
+                applied++;
         }
+
+        await RunExternalSearchAsync(page, search, allJobs.Select(j => j.JobUrl).ToHashSet(), cancellationToken);
 
         _logger.LogInformation("Search {SearchId}: applied to {Applied} job(s).", search.SearchPreferenceId, applied);
         return CloudBotRunResult.Done;
+    }
+
+    /// <summary>Processes one job, keeping its errors from ending the run. True when an application was sent.</summary>
+    private async Task<bool> TryProcessJobAsync(IPage page, JobListing listing, UserJob job, SearchPreference search, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ProcessJobAsync(page, listing, job, search, cancellationToken);
+        }
+        catch (InvalidJobTransitionException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // A bug, not a failure of the job: it keeps its status and attempts (#48).
+            _logger.LogError(ex, "Invalid status change of job {UserJobId}: {From} → {To}.", ex.UserJobId, ex.From, ex.To);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+        {
+            // One bad job must not fail the whole run (same as the local Worker). The detail stays in the log;
+            // the job is retried by a later run and only fails after UserJob.MAX_PROCESSING_ATTEMPTS.
+            _logger.LogError(ex, "Error processing job {UserJobId}.", job.UserJobId);
+            await RecordErrorAsync(job);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The search without the Easy Apply filter, so external jobs show up for the user. It runs after the applications,
+    /// respects the run's time and never changes the run's result (only cancellation is thrown).
+    /// </summary>
+    private async Task RunExternalSearchAsync(IPage page, SearchPreference search, HashSet<string> seen, CancellationToken cancellationToken)
+    {
+        if (!_run.HasTimeForExternalJobs)
+            return;
+
+        try
+        {
+            async Task<bool> ShouldSkipAsync(string jobUrl) =>
+                !_run.HasTimeForExternalJobs
+                || seen.Contains(jobUrl) // one attempt per job and run
+                || (await _tracking.FindAsync(jobUrl) is { } known && !JobStatusFlow.NeedsBot(known.Status));
+
+            // Collected before processing: processing leaves the results page.
+            var collected = new List<JobListing>();
+            var newJobs = 0;
+            await foreach (var listing in _search.CollectAllKindsAsync(page, _run.MaxExternalPages, ShouldSkipAsync, cancellationToken))
+            {
+                var tracked = await _tracking.FindAsync(listing.JobUrl);
+                if (_routing.BelongsToExternalPass(listing, tracked))
+                {
+                    collected.Add(listing);
+                    if (tracked is null)
+                        newJobs++;
+                }
+
+                if (newJobs >= _run.MaxExternalJobs || !_run.HasTimeForExternalJobs)
+                    break;
+            }
+
+            _logger.LogInformation("Search {SearchId}: {Count} external job(s) to process, {New} new.",
+                search.SearchPreferenceId, collected.Count, newJobs);
+
+            foreach (var listing in collected)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_run.HasTimeForExternalJobs)
+                    break;
+
+                var job = await _tracking.TrackFoundAsync(listing, search.SearchPreferenceId);
+                if (JobStatusFlow.NeedsBot(job.Status))
+                    await TryProcessJobAsync(page, listing, job, search, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+        {
+            // The applications of this run are done: it still ends as completed.
+            _logger.LogWarning("The search for external jobs failed ({ExceptionType}).", ex.GetType().Name);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private async Task<bool> ProcessJobAsync(IPage page, JobListing listing, UserJob job, SearchPreference search, CancellationToken cancellationToken)
@@ -122,10 +191,26 @@ public class CloudBotCycleAppService
             await _tracking.RecordAnalysisAsync(job, shouldApply, compatibility);
         }
 
-        if (job.Status == JobStatus.Analyzed)
+        // A job left in AutoApply is decided again with what this run saw: it may be external by now.
+        if (job.Status is JobStatus.Analyzed or JobStatus.AutoApply)
         {
             var decision = _routing.Decide(listing, job);
-            await _tracking.RecordDecisionAsync(job, decision);
+            if (decision.Action == CloudJobAction.Retry)
+            {
+                await _tracking.RecordUnknownApplyKindAsync(job);
+                return false;
+            }
+
+            if (decision.Action == CloudJobAction.Skip)
+            {
+                var url = await _applyUrls.GetApplyUrlAsync(page, listing, cancellationToken);
+                // Cancelled: the job keeps its status and the next run reads the address again.
+                cancellationToken.ThrowIfCancellationRequested();
+                decision = decision with { ExternalApplyUrl = url };
+            }
+
+            if (job.Status != JobStatus.AutoApply || decision.Action != CloudJobAction.Apply)
+                await _tracking.RecordDecisionAsync(job, decision);
             if (decision.Action == CloudJobAction.Dismiss)
                 await _search.DismissJobAsync(page, listing.JobUrl);
         }

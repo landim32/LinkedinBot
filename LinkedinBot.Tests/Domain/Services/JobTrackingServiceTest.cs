@@ -397,4 +397,100 @@ public class JobTrackingServiceTest
         Assert.Equal(UserJob.AI_MESSAGE_MAX_LENGTH, job.AiMessage!.Length);
         Assert.Equal(UserJob.REASON_MAX_LENGTH, job.Reason!.Length);
     }
+
+    [Theory]
+    [InlineData(JobStatus.Analyzed)]
+    [InlineData(JobStatus.AutoApply)]
+    public async Task RecordUnknownApplyKindAsync_ShouldOnlyCountTheAttempt_BeforeTheLastOne(JobStatus status)
+    {
+        var job = JobIn(status);
+
+        await _sut.RecordUnknownApplyKindAsync(job);
+        await _sut.RecordUnknownApplyKindAsync(job);
+
+        Assert.Equal(status, job.Status);
+        Assert.Equal(2, job.ProcessingAttempts);
+        Assert.Empty(_jobs.Transitions);
+    }
+
+    [Theory]
+    [InlineData(JobStatus.Analyzed)]
+    [InlineData(JobStatus.AutoApply)]
+    public async Task RecordUnknownApplyKindAsync_ShouldLeaveItToTheUser_OnTheLastAttempt(JobStatus status)
+    {
+        // The counter is shared with the other errors of the job.
+        var job = JobIn(status, attempts: UserJob.MAX_PROCESSING_ATTEMPTS - 1);
+
+        await _sut.RecordUnknownApplyKindAsync(job);
+
+        Assert.Equal(JobStatus.ManualPending, job.Status);
+        Assert.Equal(UserJob.REASON_APPLY_KIND_UNKNOWN, job.Reason);
+        Assert.Equal(PendingReasonCode.UnknownApplyKind, job.PendingReasonCode);
+        Assert.Equal(UserJob.MAX_PROCESSING_ATTEMPTS, job.ProcessingAttempts);
+        Assert.Equal(UserJob.REASON_APPLY_KIND_UNKNOWN, Assert.Single(_jobs.Transitions).Reason);
+    }
+
+    [Theory]
+    [InlineData(JobStatus.Found)]
+    [InlineData(JobStatus.ManualPending)]
+    [InlineData(JobStatus.Applied)]
+    public async Task RecordUnknownApplyKindAsync_ShouldRefuseOtherStatuses(JobStatus status) =>
+        await Assert.ThrowsAsync<InvalidJobTransitionException>(() => _sut.RecordUnknownApplyKindAsync(JobIn(status)));
+
+    [Fact]
+    public async Task RecordDecisionAsync_ShouldMoveAnAutoApplyJobThatIsNowExternal()
+    {
+        var job = JobIn(JobStatus.AutoApply);
+
+        await _sut.RecordDecisionAsync(job, new CloudJobDecision(CloudJobAction.Skip, JobStatus.ManualPending,
+            UserJob.REASON_NOT_EASY_APPLY, PendingReasonCode.ExternalApplication));
+
+        Assert.Equal(JobStatus.ManualPending, job.Status);
+        Assert.Equal(PendingReasonCode.ExternalApplication, job.PendingReasonCode);
+    }
+
+    [Fact]
+    public async Task RecordDecisionAsync_ShouldRefuseAnotherChangeFromAutoApply()
+    {
+        var job = JobIn(JobStatus.AutoApply);
+
+        await Assert.ThrowsAsync<InvalidJobTransitionException>(() => _sut.RecordDecisionAsync(job,
+            new CloudJobDecision(CloudJobAction.Dismiss, JobStatus.Incompatible, "No.")));
+    }
+
+    [Theory]
+    [InlineData("https://example.com/apply", "https://example.com/apply")]
+    [InlineData("https://www.linkedin.com/jobs/view/1/", null)]
+    [InlineData(null, null)]
+    public async Task RecordDecisionAsync_ShouldStoreOnlyAnAcceptableExternalAddress(string? read, string? stored)
+    {
+        var job = JobIn(JobStatus.Analyzed);
+
+        await _sut.RecordDecisionAsync(job, new CloudJobDecision(CloudJobAction.Skip, JobStatus.ManualPending,
+            UserJob.REASON_NOT_EASY_APPLY, PendingReasonCode.ExternalApplication) { ExternalApplyUrl = read });
+
+        Assert.Equal(JobStatus.ManualPending, job.Status);
+        Assert.Equal(stored, job.ExternalApplyUrl);
+    }
+
+    [Fact]
+    public async Task RecordDecisionAsync_ShouldNotStoreAnAddress_ForAJobThatIsNotExternal()
+    {
+        var job = JobIn(JobStatus.Analyzed);
+
+        await _sut.RecordDecisionAsync(job, new CloudJobDecision(CloudJobAction.Apply, JobStatus.AutoApply,
+            UserJob.REASON_AUTO_APPLY) { ExternalApplyUrl = "https://example.com/apply" });
+
+        Assert.Null(job.ExternalApplyUrl);
+    }
+
+    [Fact]
+    public async Task FindAsync_ShouldReturnTheTrackedJob_CuttingTheUrlLikeTrackFound()
+    {
+        var url = "https://www.linkedin.com/jobs/view/1/?x=" + new string('a', UserJob.JOB_URL_MAX_LENGTH);
+        var tracked = await _sut.TrackFoundAsync(Listing(url), 7);
+
+        Assert.Same(tracked, await _sut.FindAsync(url));
+        Assert.Null(await _sut.FindAsync("https://www.linkedin.com/jobs/view/2/"));
+    }
 }

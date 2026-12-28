@@ -2,6 +2,7 @@ using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.DTO.LinkedInSessions;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Saas.AppServices;
+using LinkedinBot.Tests.Helpers;
 
 namespace LinkedinBot.Tests.Infra.AppServices;
 
@@ -73,5 +74,19 @@ public class CloudRunContextTest
 
         // Assert
         Assert.IsType<InvalidOperationException>(exception);
+    }
+
+    [Fact]
+    public void Configure_ShouldExposeTheExternalSearchLimits_AndItsDeadline()
+    {
+        var clock = new ManualTimeProvider();
+        var sut = new CloudRunContext();
+
+        sut.Configure(_search, "# CV", null, null, new CloudBrowserSettings(), clock.GetUtcNow().AddMinutes(24), clock);
+
+        Assert.Equal((10, 3), (sut.MaxExternalJobs, sut.MaxExternalPages));
+        Assert.True(sut.HasTimeForExternalJobs);
+        clock.Advance(TimeSpan.FromMinutes(24));
+        Assert.False(sut.HasTimeForExternalJobs);
     }
 }

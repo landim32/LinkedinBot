@@ -765,6 +765,10 @@ Every job a search finds is tracked per user through the flow `Found → Analyze
 | `Applied` | Applied (final) |
 | `Failed` | An error on every one of 3 runs before the job was known to be compatible (final; a single error only retries the job in the next run). An `AutoApply` job goes to `ManualPending` instead |
 
+Each job is classified by its apply button: **Easy Apply**, **external** or unknown. After the applications, the cloud bot runs the same search again without the Easy Apply filter, so external jobs show up too: up to `CloudBrowser:MaxExternalJobsPerRun` (default 10) new ones in up to `CloudBrowser:MaxExternalPages` (default 3) result pages, and no new job is started after 80% of `BotQueue:RunTimeoutMinutes`. External jobs do not count against `MaxApplicationsPerRun`. A job whose button cannot be read keeps its status and, on the third run, waits for the user.
+
+A compatible external job carries `externalApplyUrl`, the address on the employer's site. The bot reads it without filling or sending anything there, usually without loading the site. It is a third-party address, and it is `null` when it could not be read (use `jobUrl`).
+
 Every change is stored with its reason, the AI score and the date. A job the bot left half-way (e.g. the run timed out) continues in the next run where it stopped.
 
 | Endpoint | Description |
@@ -777,6 +781,7 @@ Jobs waiting for the user carry `pendingReasonCode` (stable, unlike the `reason`
 | `pendingReasonCode` | Meaning |
 |---|---|
 | `ExternalApplication` | Not an Easy Apply job |
+| `UnknownApplyKind` | How to apply could not be read on 3 runs: check the job on LinkedIn |
 | `UnrecognizedStep` | A form step without any known action |
 | `AnswersRejected` | The form did not accept the bot's answers |
 | `StepLimitReached` | More steps than `MaxFormSteps` |

@@ -34,6 +34,16 @@ public static class Selectors
 
     // Easy Apply
     public const string EasyApplyButton = "button[aria-label^='Usar a candidatura simplificada'], .jobs-apply-button";
+    // Buttons and links of the job panel, classified by their text / aria-label (ApplyButtonClassifier)
+    public const string ApplyActions = "button, a, [role='button']";
+    public const string ExternalApplyButtonText = "Candidatar-se";
+    public const string EasyApplyAriaLabelPrefix = "Usar a candidatura simplificada";
+    public static readonly string[] ApplyActionTextPrefixes =
+        [EasyApplyButtonText, EasyApplyAriaLabelPrefix, ExternalApplyButtonText];
+    // Job page: the external apply button (cloud bot)
+    public const string ExternalApplyByAriaLabel =
+        "a[aria-label^='Candidatar-se']:visible, button[aria-label^='Candidatar-se']:visible";
+    public const string ExternalApplyTextPattern = @"^\s*Candidatar-se";
     // Modern LinkedIn renders Easy Apply as a native <dialog open> (no role attribute); legacy used role='dialog'
     public const string ModalDialog = "dialog[open]:visible, [role='dialog']:visible";
     public const string ModalContent = ".artdeco-modal__content";

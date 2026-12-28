@@ -10,7 +10,13 @@ namespace LinkedinBot.Domain.Saas.Services.Interfaces;
 /// </summary>
 public interface ICloudJobRoutingService
 {
-    /// <param name="listing">The job as collected by this run (Easy Apply or external).</param>
-    /// <param name="job">The tracked job, already analyzed (its AI reasoning is the reason of an incompatible job).</param>
+    /// <param name="listing">The job as collected by this run (Easy Apply, external or unknown).</param>
+    /// <param name="job">The tracked job, Analyzed or AutoApply (its AI reasoning is the reason of an incompatible job).</param>
     CloudJobDecision Decide(JobListing listing, UserJob job);
+
+    /// <summary>
+    /// Whether a job of the search without the Easy Apply filter is handled: external ones always, unknown ones only
+    /// when already tracked, Easy Apply never (the first search takes care of them).
+    /// </summary>
+    bool BelongsToExternalPass(JobListing listing, UserJob? tracked);
 }
