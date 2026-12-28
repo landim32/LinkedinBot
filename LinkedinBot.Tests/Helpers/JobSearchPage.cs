@@ -15,6 +15,7 @@ public sealed class JobSearchPage : IAsyncDisposable
     public const string EASY_APPLY = "<button class=\"jobs-apply-button\">Candidatura simplificada</button>";
     public const string EXTERNAL = "<a class=\"jobs-apply-button\" href=\"https://employer.example/apply\">Candidatar-se</a>";
     public const string CLASS_ONLY = "<button class=\"jobs-apply-button\">Ver mais</button>";
+    public const string DRAFT = "<button class=\"jobs-apply-button\">Continuar</button>";
     public const string CLOSED = "<p>Não está mais aceitando candidaturas</p>";
 
     private IPlaywright? _playwright;
@@ -27,6 +28,9 @@ public sealed class JobSearchPage : IAsyncDisposable
 
     /// <summary>Ids of the cards clicked, in order.</summary>
     public async Task<string[]> ClickedAsync() => await Page.EvaluateAsync<string[]>("() => window.clicked");
+
+    /// <summary>Ids of the jobs dismissed, in order.</summary>
+    public async Task<string[]> DismissedAsync() => await Page.EvaluateAsync<string[]>("() => window.dismissed");
 
     /// <param name="pages">The jobs of each results page.</param>
     public static async Task<JobSearchPage> OpenAsync(params FakeJob[][] pages)
@@ -58,6 +62,7 @@ public sealed class JobSearchPage : IAsyncDisposable
         <div data-sdui-screen="com.linkedin.SemanticJobDetails" id="panel"></div>
         <script>
           window.clicked = [];
+          window.dismissed = [];
           const pages = {{JsonSerializer.Serialize(pages)}};
           function show(index) {
             const list = document.getElementById('list');
@@ -74,6 +79,11 @@ public sealed class JobSearchPage : IAsyncDisposable
                   + '<a aria-label="Empresa ACME" href="#">ACME</a><p>Remoto · há 1 dia</p>'
                   + '<div data-testid="expandable-text-box">Descrição</div>' + job.ActionsHtml;
               };
+              const dismiss = document.createElement('button');
+              dismiss.setAttribute('aria-label', 'Fechar vaga de Vaga ' + job.Id);
+              dismiss.textContent = 'x';
+              dismiss.onclick = event => { event.stopPropagation(); window.dismissed.push(job.Id); };
+              card.appendChild(dismiss);
               list.appendChild(card);
             }
             const nav = document.getElementById('pages');

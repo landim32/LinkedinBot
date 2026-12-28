@@ -53,7 +53,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         {
             _logger.LogInformation("Processing search results page {Page}...", currentPage);
 
-            await foreach (var job in ScrapeCurrentPageAsync(page, processedJobUrls, null, CancellationToken.None))
+            await foreach (var job in ScrapeCurrentPageAsync(page, processedJobUrls, null, null, CancellationToken.None))
                 jobs.Add(job);
 
             _logger.LogInformation("Collected {Count} jobs so far (page {Page})", jobs.Count, currentPage);
@@ -70,7 +70,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
     }
 
     public async IAsyncEnumerable<JobListing> CollectAllKindsAsync(IPage page, int maxPages,
-        Func<string, Task<bool>> shouldSkip, [EnumeratorCancellation] CancellationToken cancellationToken)
+        Func<string, Task<bool>> shouldSkip, Func<bool> shouldStop, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!await OpenSearchAsync(page, BuildSearchUrl(easyApplyOnly: false)))
@@ -88,10 +88,10 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
             cancellationToken.ThrowIfCancellationRequested();
             _logger.LogInformation("Processing search results page {Page} (all kinds)...", currentPage);
 
-            await foreach (var job in ScrapeCurrentPageAsync(page, processedJobUrls, shouldSkip, cancellationToken))
+            await foreach (var job in ScrapeCurrentPageAsync(page, processedJobUrls, shouldSkip, shouldStop, cancellationToken))
                 yield return job;
 
-            if (currentPage == maxPages || !await GoToNextPageAsync(page, currentPage))
+            if (currentPage == maxPages || shouldStop() || !await GoToNextPageAsync(page, currentPage))
                 break;
 
             await Pause(Random.Shared.Next(2000, 4000));
@@ -125,7 +125,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
     }
 
     private async IAsyncEnumerable<JobListing> ScrapeCurrentPageAsync(IPage page, HashSet<string> processedUrls,
-        Func<string, Task<bool>>? shouldSkip, [EnumeratorCancellation] CancellationToken cancellationToken)
+        Func<string, Task<bool>>? shouldSkip, Func<bool>? shouldStop, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         _logger.LogInformation("Waiting for job list to load...");
         await Pause(3000);
@@ -139,6 +139,9 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         for (var i = 0; i < count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (shouldStop?.Invoke() == true)
+                yield break;
+
             JobListing? job = null;
             try
             {
@@ -292,11 +295,12 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
                 if (!panel) return [];
                 return Array.from(panel.querySelectorAll(sel.actions)).map(el => ({
                     text: (el.innerText ?? '').trim(),
-                    ariaLabel: el.getAttribute('aria-label') ?? ''
+                    ariaLabel: el.getAttribute('aria-label') ?? '',
+                    hasApplyClass: el.matches(sel.applyClass)
                 }));
-            }", new { panel = Selectors.JobDetailsPanel, actions = Selectors.ApplyActions });
+            }", new { panel = Selectors.JobDetailsPanel, actions = Selectors.ApplyActions, applyClass = Selectors.ApplyButtonClass });
 
-            var kind = ApplyButtonClassifier.Classify(actions.Select(a => new ApplyActionCandidate(a.Text, a.AriaLabel)));
+            var kind = ApplyButtonClassifier.Classify(actions.Select(a => new ApplyActionCandidate(a.Text, a.AriaLabel, a.HasApplyClass)));
             if (kind != ApplyKind.None || check >= APPLY_BUTTON_CHECKS)
                 return kind;
 
@@ -308,6 +312,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
     {
         [JsonPropertyName("text")] public string Text { get; set; } = string.Empty;
         [JsonPropertyName("ariaLabel")] public string AriaLabel { get; set; } = string.Empty;
+        [JsonPropertyName("hasApplyClass")] public bool HasApplyClass { get; set; }
     }
 
     private class JobPanelDetails
@@ -361,27 +366,19 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
     {
         try
         {
-            // Navigate to the job if not already there
-            if (!page.Url.Contains(jobUrl.Split('?')[0].Split('/').Last()))
-            {
-                await page.GotoAsync(jobUrl, new PageGotoOptions
-                {
-                    WaitUntil = WaitUntilState.DOMContentLoaded,
-                    Timeout = 15000
-                });
-                await Task.Delay(1500);
-            }
-
-            var dismissButton = page.Locator(Selectors.JobDismissButton);
+            // Only the button of the job's own card: any other one on the page would hide another job.
+            var jobId = jobUrl.Split('?')[0].TrimEnd('/').Split('/').Last();
+            var dismissButton = page.Locator(string.Format(Selectors.JobCardByIdFormat, jobId))
+                .Locator(Selectors.JobCardDismissButton);
             if (await dismissButton.CountAsync() > 0 && await dismissButton.First.IsVisibleAsync())
             {
                 await dismissButton.First.ClickAsync();
                 _logger.LogInformation("Dismissed incompatible job from feed");
-                await Task.Delay(1000);
+                await Pause(1000);
             }
             else
             {
-                _logger.LogDebug("Dismiss button not found for job");
+                _logger.LogDebug("The card of the job is not on the page: not dismissed");
             }
         }
         catch (Exception ex)

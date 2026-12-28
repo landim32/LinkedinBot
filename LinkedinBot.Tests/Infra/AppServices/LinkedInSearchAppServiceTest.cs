@@ -25,14 +25,15 @@ public class LinkedInSearchAppServiceTest
             new FakeJob("1", JobSearchPage.EASY_APPLY),
             new FakeJob("2", JobSearchPage.EXTERNAL),
             new FakeJob("3", JobSearchPage.CLASS_ONLY),
-            new FakeJob("4", JobSearchPage.CLOSED)
+            new FakeJob("4", JobSearchPage.CLOSED),
+            new FakeJob("5", JobSearchPage.DRAFT)
         ]);
 
         // Act
         var jobs = await CreateSut().CollectJobsAsync(page.Page);
 
         // Assert: the shared CSS class alone classifies nothing
-        Assert.Equal([ApplyKind.EasyApply, ApplyKind.External, ApplyKind.None, ApplyKind.None], jobs.Select(j => j.Kind));
+        Assert.Equal([ApplyKind.EasyApply, ApplyKind.External, ApplyKind.None, ApplyKind.None, ApplyKind.EasyApply], jobs.Select(j => j.Kind));
     }
 
     [BrowserFact]
@@ -52,7 +53,7 @@ public class LinkedInSearchAppServiceTest
     {
         var jobs = new List<JobListing>();
         await foreach (var job in CreateSut().CollectAllKindsAsync(page, maxPages,
-            url => Task.FromResult(skip?.Invoke(url) ?? false), CancellationToken.None))
+            url => Task.FromResult(skip?.Invoke(url) ?? false), () => false, CancellationToken.None))
             jobs.Add(job);
         return jobs;
     }
@@ -87,10 +88,36 @@ public class LinkedInSearchAppServiceTest
     {
         await using var page = await JobSearchPage.OpenAsync([ExternalJobs("1", "2", "3")]);
 
-        await foreach (var _ in CreateSut().CollectAllKindsAsync(page.Page, 3, _ => Task.FromResult(false), CancellationToken.None))
+        await foreach (var _ in CreateSut().CollectAllKindsAsync(page.Page, 3, _ => Task.FromResult(false), () => false, CancellationToken.None))
             break;
 
         Assert.Equal(["1"], await page.ClickedAsync());
+    }
+
+    [BrowserFact]
+    public async Task CollectAllKindsAsync_ShouldOpenNoOtherCardNorPage_OnceToldToStop()
+    {
+        await using var page = await JobSearchPage.OpenAsync(ExternalJobs("1", "2"), ExternalJobs("3"));
+        var opened = 0;
+
+        await foreach (var _ in CreateSut().CollectAllKindsAsync(page.Page, 3, _ => Task.FromResult(false),
+            () => opened > 0, CancellationToken.None))
+            opened++;
+
+        Assert.Equal(["1"], await page.ClickedAsync());
+        Assert.Equal(1, await page.Page.Locator("button[aria-label='Página 2']").CountAsync());
+    }
+
+    [BrowserFact]
+    public async Task DismissJobAsync_ShouldDismissOnlyTheGivenJob()
+    {
+        await using var page = await JobSearchPage.OpenAsync([ExternalJobs("1", "55", "5")]);
+        await CollectAllAsync(page.Page, maxPages: 1);
+
+        await CreateSut().DismissJobAsync(page.Page, "https://www.linkedin.com/jobs/view/5/");
+        await CreateSut().DismissJobAsync(page.Page, "https://www.linkedin.com/jobs/view/9/");
+
+        Assert.Equal(["5"], await page.DismissedAsync());
     }
 
     [BrowserFact]

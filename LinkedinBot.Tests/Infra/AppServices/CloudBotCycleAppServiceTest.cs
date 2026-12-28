@@ -636,15 +636,17 @@ public class CloudBotCycleAppServiceTest
     private List<string> Unfiltered(params JobListing[] jobs)
     {
         var opened = new List<string>();
-        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(),
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
                 It.IsAny<CancellationToken>()))
-            .Returns((IPage _, int _, Func<string, Task<bool>> shouldSkip, CancellationToken _) => Give(shouldSkip));
+            .Returns((IPage _, int _, Func<string, Task<bool>> shouldSkip, Func<bool> shouldStop, CancellationToken _) => Give(shouldSkip, shouldStop));
         return opened;
 
-        async IAsyncEnumerable<JobListing> Give(Func<string, Task<bool>> shouldSkip)
+        async IAsyncEnumerable<JobListing> Give(Func<string, Task<bool>> shouldSkip, Func<bool> shouldStop)
         {
             foreach (var job in jobs)
             {
+                if (shouldStop())
+                    yield break;
                 if (await shouldSkip(job.JobUrl))
                     continue;
                 opened.Add(job.JobUrl);
@@ -742,7 +744,7 @@ public class CloudBotCycleAppServiceTest
         Found(easy);
         Analyzed(easy, true);
         _apply.Setup(a => a.TryApplyAsync(_page.Object, easy)).ReturnsAsync(SENT);
-        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(),
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
                 It.IsAny<CancellationToken>()))
             .Throws(new PlaywrightException(SECRET_DETAIL));
 
@@ -777,7 +779,41 @@ public class CloudBotCycleAppServiceTest
 
         // Assert
         Assert.Equal(expiresDuringTheSearch ? 2 : 0, opened.Count);
-        Assert.Equal(expiresDuringTheSearch ? 1 : 0, _jobs.Jobs.Count);
+        // The second one was collected in time: it is kept for the next run.
+        Assert.Equal(expiresDuringTheSearch ? [JobStatus.ManualPending, JobStatus.Found] : [], _jobs.Jobs.Select(j => j.Status));
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldCollectForHalfOfTheTimeLeft_AndProcessWhatItCollected()
+    {
+        // Arrange: 10 minutes left; opening each job takes 3
+        var clock = new ManualTimeProvider();
+        var run = new CloudRunContext();
+        run.Configure(_searchPreference, "# CV", null, null, new CloudBrowserSettings(), clock.GetUtcNow().AddMinutes(10), clock);
+        var jobs = Enumerable.Range(1, 4).Select(External).ToList();
+        jobs.ForEach(j => Analyzed(j, true));
+        Found();
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((IPage _, int _, Func<string, Task<bool>> _, Func<bool> shouldStop, CancellationToken _) => Give(shouldStop));
+
+        // Act
+        await CreateSut(run: run).RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal([JobStatus.ManualPending, JobStatus.ManualPending], _jobs.Jobs.Select(j => j.Status));
+
+        async IAsyncEnumerable<JobListing> Give(Func<bool> shouldStop)
+        {
+            foreach (var job in jobs)
+            {
+                if (shouldStop())
+                    yield break;
+                await Task.Yield();
+                clock.Advance(TimeSpan.FromMinutes(3));
+                yield return job;
+            }
+        }
     }
 
     [Fact]
@@ -785,7 +821,7 @@ public class CloudBotCycleAppServiceTest
     {
         using var closed = new CancellationTokenSource();
         Found();
-        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(),
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
                 It.IsAny<CancellationToken>()))
             .Callback(closed.Cancel)
             .Throws(new PlaywrightException("Target page, context or browser has been closed"));

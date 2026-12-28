@@ -48,7 +48,7 @@ public class ExternalApplyUrlAppService : IExternalApplyUrlAppService
             }).WaitAsync(cancellationToken);
 
             var button = page.Locator(Selectors.ExternalApplyByAriaLabel)
-                .Or(page.Locator(Selectors.ApplyActions).Filter(new LocatorFilterOptions
+                .Or(page.Locator(Selectors.VisibleApplyActions).Filter(new LocatorFilterOptions
                 {
                     HasTextRegex = new Regex(Selectors.ExternalApplyTextPattern, RegexOptions.IgnoreCase)
                 }))

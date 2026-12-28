@@ -122,6 +122,14 @@ public sealed class ExternalApplyUrlAppServiceTest : IAsyncLifetime
     }
 
     [BrowserFact]
+    public async Task ShouldIgnoreAHiddenCopyOfTheButton()
+    {
+        Serve($"<button style=\"display:none\">Candidatar-se</button><a href=\"{_site}/link\">Candidatar-se</a>");
+
+        Assert.Equal(_site + "/link", await ReadAsync());
+    }
+
+    [BrowserFact]
     public async Task ShouldReadTheRedirectParameterOfTheLink()
     {
         Serve($"<a href=\"/safety/go/?url={Uri.EscapeDataString(_site + "/param?x=1")}\">Candidatar-se</a>");

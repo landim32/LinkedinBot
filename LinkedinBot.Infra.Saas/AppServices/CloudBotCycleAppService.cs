@@ -138,37 +138,38 @@ public class CloudBotCycleAppService
         try
         {
             async Task<bool> ShouldSkipAsync(string jobUrl) =>
-                !_run.HasTimeForExternalJobs
-                || seen.Contains(jobUrl) // one attempt per job and run
+                seen.Contains(jobUrl) // one attempt per job and run
                 || (await _tracking.FindAsync(jobUrl) is { } known && !JobStatusFlow.NeedsBot(known.Status));
 
-            // Collected before processing: processing leaves the results page.
-            var collected = new List<JobListing>();
+            // Collected before processing: processing leaves the results page. Tracked right away, so a job is not lost
+            // when the time ends before its turn: the next run continues it.
+            var collectionIsOver = _run.StartExternalCollection();
+            var collected = new List<(JobListing Listing, UserJob Job)>();
             var newJobs = 0;
-            await foreach (var listing in _search.CollectAllKindsAsync(page, _run.MaxExternalPages, ShouldSkipAsync, cancellationToken))
+            await foreach (var listing in _search.CollectAllKindsAsync(page, _run.MaxExternalPages, ShouldSkipAsync,
+                collectionIsOver, cancellationToken))
             {
                 var tracked = await _tracking.FindAsync(listing.JobUrl);
                 if (_routing.BelongsToExternalPass(listing, tracked))
                 {
-                    collected.Add(listing);
+                    collected.Add((listing, await _tracking.TrackFoundAsync(listing, search.SearchPreferenceId)));
                     if (tracked is null)
                         newJobs++;
                 }
 
-                if (newJobs >= _run.MaxExternalJobs || !_run.HasTimeForExternalJobs)
+                if (newJobs >= _run.MaxExternalJobs)
                     break;
             }
 
             _logger.LogInformation("Search {SearchId}: {Count} external job(s) to process, {New} new.",
                 search.SearchPreferenceId, collected.Count, newJobs);
 
-            foreach (var listing in collected)
+            foreach (var (listing, job) in collected)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!_run.HasTimeForExternalJobs)
                     break;
 
-                var job = await _tracking.TrackFoundAsync(listing, search.SearchPreferenceId);
                 if (JobStatusFlow.NeedsBot(job.Status))
                     await TryProcessJobAsync(page, listing, job, search, cancellationToken);
             }

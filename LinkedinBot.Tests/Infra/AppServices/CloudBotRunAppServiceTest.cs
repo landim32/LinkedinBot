@@ -343,7 +343,7 @@ public class CloudBotRunAppServiceTest : IDisposable
         await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
 
         // Assert
-        _search.Verify(s => s.CollectAllKindsAsync(_page.Object, 3, It.IsAny<Func<string, Task<bool>>>(),
+        _search.Verify(s => s.CollectAllKindsAsync(_page.Object, 3, It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
             It.IsAny<CancellationToken>()), Times.Exactly(searches));
     }
 }

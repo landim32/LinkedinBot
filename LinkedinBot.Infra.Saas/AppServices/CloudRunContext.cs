@@ -39,6 +39,17 @@ public class CloudRunContext
     /// <summary>False once the run is too close to its timeout to start more external jobs.</summary>
     public bool HasTimeForExternalJobs => _clock.GetUtcNow() < _externalSearchDeadline;
 
+    /// <summary>
+    /// Starts collecting external jobs with half of the time left, so the other half can process them. The result tells
+    /// whether the collection's time is over.
+    /// </summary>
+    public Func<bool> StartExternalCollection()
+    {
+        var now = _clock.GetUtcNow();
+        var end = now + (_externalSearchDeadline - now) / 2;
+        return () => _clock.GetUtcNow() >= end;
+    }
+
     /// <param name="resumePdfPath">The user's PDF written for this run (Easy Apply upload), or null for no upload.</param>
     public void Configure(SearchPreference search, string resumeMarkdown, LinkedInCredentials? credentials,
         string? resumePdfPath, CloudBrowserSettings settings, DateTimeOffset? externalSearchDeadline = null,

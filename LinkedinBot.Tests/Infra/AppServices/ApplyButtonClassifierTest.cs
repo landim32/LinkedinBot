@@ -38,6 +38,14 @@ public class ApplyButtonClassifierTest
         Assert.Equal(ApplyKind.EasyApply, kind);
     }
 
+    [Theory]
+    [InlineData("Continuar", null, true, ApplyKind.EasyApply)]
+    [InlineData(null, "Continuar candidatura à vaga Dev", true, ApplyKind.EasyApply)]
+    [InlineData("Continuar", null, false, ApplyKind.None)]
+    [InlineData("Ver mais", null, true, ApplyKind.None)]
+    public void Classify_ShouldReadASavedDraft_OnlyOnTheApplyButton(string? text, string? ariaLabel, bool hasApplyClass, ApplyKind expected) =>
+        Assert.Equal(expected, ApplyButtonClassifier.Classify([new ApplyActionCandidate(text, ariaLabel, hasApplyClass)]));
+
     [Fact]
     public void Classify_ShouldBeNone_WithoutAnyAction() => Assert.Equal(ApplyKind.None, Classify());
 }
