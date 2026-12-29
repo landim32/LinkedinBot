@@ -123,6 +123,29 @@ public class SaasBotQueueStoreRepositoryTest : IDisposable
     }
 
     [Fact]
+    public async Task ListDueAsync_ShouldLeaveOutOnlyTheUserStillWaitingAfterAnUnconfirmedAccess()
+    {
+        // Arrange
+        var waiting = ReadyUser("waiting@example.com");
+        AddSearch(waiting);
+        var waited = ReadyUser("waited@example.com");
+        var waitedSearch = AddSearch(waited);
+        var otherSearch = AddSearch(ReadyUser("other@example.com"));
+        await using (var context = _database.CreateContext(0))
+        {
+            context.BotStates.Add(new BotState { UserId = waiting, UnconfirmedRuns = 1, AccessRetryAt = NOW.AddMinutes(1), UpdatedAt = NOW });
+            context.BotStates.Add(new BotState { UserId = waited, UnconfirmedRuns = 1, AccessRetryAt = NOW, UpdatedAt = NOW });
+            await context.SaveChangesAsync();
+        }
+
+        // Act
+        var due = await ListDueAsync();
+
+        // Assert
+        Assert.Equal([waitedSearch, otherSearch], due.Select(d => d.SearchPreferenceId).Order());
+    }
+
+    [Fact]
     public async Task ListDueAsync_ShouldReturnOneSearchPerUser_UpToTheLimit()
     {
         // Arrange

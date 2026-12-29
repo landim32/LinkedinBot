@@ -316,6 +316,26 @@ public class CloudBotRunAppServiceTest : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_ShouldNotQuoteTheVerificationAddress_WhenTheRunTimesOut()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource();
+        _search.Setup(s => s.CollectJobsAsync(_page.Object))
+            .Callback(timeout.Cancel)
+            .ThrowsAsync(new PlaywrightException(
+                "navigating to \"https://www.linkedin.com/checkpoint/challenge/CHALLENGE-ID?token=SECRET\""));
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RunAsync(SEARCH_ID, timeout.Token));
+
+        // Assert: the queue logs the whole exception, the inner one included
+        var text = Assert.IsAssignableFrom<OperationCanceledException>(exception).ToString();
+        Assert.Contains(nameof(PlaywrightException), text);
+        Assert.DoesNotContain("CHALLENGE-ID", text);
+        Assert.DoesNotContain("SECRET", text);
+    }
+
+    [Fact]
     public async Task RunAsync_ShouldReportTheLostAccess_AndNotSaveTheSession_WhenTheLoginFails()
     {
         // Arrange

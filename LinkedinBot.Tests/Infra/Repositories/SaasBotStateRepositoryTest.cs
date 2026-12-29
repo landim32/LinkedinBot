@@ -2,6 +2,8 @@ using LinkedinBot.DTO.Models;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.DTO.Exceptions;
 using LinkedinBot.Infra.Saas.Repositories;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace LinkedinBot.Tests.Infra.Repositories;
 
@@ -170,7 +172,7 @@ public class SaasBotStateRepositoryTest : IDisposable
     public async Task RecordUnconfirmedAsync_ShouldStopOnlyAtTheThirdRunInARow()
     {
         var (alice, version) = UserWithSession("alice@example.com");
-        Task<bool> Count() => As(alice, r => r.RecordUnconfirmedAsync(version, 3, NOW));
+        Task<bool> Count() => As(alice, r => r.RecordUnconfirmedAsync(version, 3, NOW, RETRY_AT));
 
         Assert.False(await Count());
         Assert.False(await Count());
@@ -182,6 +184,89 @@ public class SaasBotStateRepositoryTest : IDisposable
         var state = (await StateOf(alice))!;
         Assert.Equal(LinkedInAccess.Unconfirmed, state.AccessLostReason);
         Assert.Equal(0, state.UnconfirmedRuns);
+        Assert.Null(state.AccessRetryAt);
+    }
+
+    private static readonly DateTime RETRY_AT = NOW.AddMinutes(30);
+
+    [Fact]
+    public async Task RecordUnconfirmedAsync_ShouldStoreTheWait_WithoutStoppingTheBot()
+    {
+        var (alice, version) = UserWithSession("alice@example.com");
+
+        Assert.False(await As(alice, r => r.RecordUnconfirmedAsync(version, 3, NOW, RETRY_AT)));
+
+        var state = (await StateOf(alice))!;
+        Assert.Equal(RETRY_AT, state.AccessRetryAt);
+        Assert.Equal(1, state.UnconfirmedRuns);
+        Assert.False(state.IsStopped);
+    }
+
+    [Theory]
+    [InlineData("reset")]
+    [InlineData("clear")]
+    [InlineData("loss")]
+    public async Task TheWait_ShouldEnd_OnlyForTheUser_WhenTheAccessIsConfirmedClearedOrLost(string end)
+    {
+        // Arrange
+        var (alice, version) = UserWithSession("alice@example.com");
+        var (bob, bobVersion) = UserWithSession("bob@example.com");
+        await As(alice, r => r.RecordUnconfirmedAsync(version, 3, NOW, RETRY_AT));
+        await As(bob, r => r.RecordUnconfirmedAsync(bobVersion, 3, NOW, RETRY_AT));
+
+        // Act
+        await (end switch
+        {
+            "reset" => As(alice, async r => { await r.ResetUnconfirmedAsync(); return true; }),
+            "clear" => Clear(alice),
+            _ => Lose(alice, version)
+        });
+
+        // Assert
+        var state = (await StateOf(alice))!;
+        Assert.Null(state.AccessRetryAt);
+        Assert.Equal(0, state.UnconfirmedRuns);
+        Assert.Equal(RETRY_AT, (await StateOf(bob))!.AccessRetryAt);
+    }
+
+    /// <summary>The first save fails, like a short database failure.</summary>
+    private sealed class FailFirstSave : SaveChangesInterceptor
+    {
+        private bool _failed;
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (_failed)
+                return ValueTask.FromResult(result);
+            _failed = true;
+            throw new DbUpdateException("db down");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryRecordAccessLostAsync_ShouldLeaveNothingForTheNextSave_WhenSavingFails(bool hasState)
+    {
+        // Arrange
+        var (alice, version) = UserWithSession("alice@example.com");
+        if (hasState)
+            await As(alice, async r => { await r.InsertAsync(NewState()); return true; });
+        await using var context = _database.CreateContext(alice, new FailFirstSave());
+        var sut = new SaasBotStateRepository(context);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => sut.TryRecordAccessLostAsync(version, LinkedInAccess.SessionExpired, NOW));
+        var tracked = context.ChangeTracker.Entries<BotState>().Count();
+        await context.SaveChangesAsync(); // another repository of the same run
+
+        // Assert
+        Assert.IsType<DbUpdateException>(exception);
+        Assert.Equal(0, tracked);
+        var state = await StateOf(alice);
+        Assert.Equal(hasState, state is not null);
+        Assert.Null(state?.AccessLostAt);
     }
 
     [Fact]

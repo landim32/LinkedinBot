@@ -10,11 +10,18 @@ namespace LinkedinBot.Domain.Saas.Services;
 
 /// <summary>
 /// Decides when a lost LinkedIn access stops the user's bot: at once for an expired session, a verification or a
-/// refused login; only after <see cref="MAX_UNCONFIRMED_RUNS"/> runs in a row when it could not be told.
+/// refused login; only after <see cref="MAX_UNCONFIRMED_RUNS"/> runs in a row, at least
+/// <see cref="UNCONFIRMED_RETRY_DELAY"/> apart, when it could not be told.
 /// </summary>
 public class LinkedInAccessService : ILinkedInAccessService
 {
     public const int MAX_UNCONFIRMED_RUNS = 3;
+
+    /// <summary>
+    /// Wait before the user's next run after an unconfirmed access: a short network failure does not use up the runs
+    /// of several due searches, and the password is not sent again right away.
+    /// </summary>
+    public static readonly TimeSpan UNCONFIRMED_RETRY_DELAY = TimeSpan.FromMinutes(30);
 
     private readonly IBotStateRepository _states;
     private readonly ICurrentUserAccessor _currentUser;
@@ -39,7 +46,8 @@ public class LinkedInAccessService : ILinkedInAccessService
         var now = DateTime.UtcNow.TruncateToMicroseconds();
         if (access == LinkedInAccess.Unconfirmed)
         {
-            var stopped = version is not null && await _states.RecordUnconfirmedAsync(version, MAX_UNCONFIRMED_RUNS, now);
+            var stopped = version is not null
+                && await _states.RecordUnconfirmedAsync(version, MAX_UNCONFIRMED_RUNS, now, now + UNCONFIRMED_RETRY_DELAY);
             Log(access, stopped);
             return stopped ? BotRun.REASON_ACCESS_UNCONFIRMED_PAUSED : BotRun.REASON_ACCESS_UNCONFIRMED;
         }

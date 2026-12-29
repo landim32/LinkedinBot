@@ -33,9 +33,26 @@ public class LinkedInAccessServiceTest
     [InlineData(true, BotRun.REASON_ACCESS_UNCONFIRMED_PAUSED)]
     public async Task ReportAsync_ShouldCountAnUnconfirmedAccess_AndSayWhetherItStopped(bool stopped, string reason)
     {
-        _states.Setup(s => s.RecordUnconfirmedAsync(VERSION, 3, It.IsAny<DateTime>())).ReturnsAsync(stopped);
+        _states.Setup(s => s.RecordUnconfirmedAsync(VERSION, 3, It.IsAny<DateTime>(), It.IsAny<DateTime>())).ReturnsAsync(stopped);
 
         Assert.Equal(reason, await CreateSut().ReportAsync(LinkedInAccess.Unconfirmed, VERSION));
+    }
+
+    [Fact]
+    public async Task ReportAsync_ShouldHoldTheNextRunFor30Minutes_WhenUnconfirmed()
+    {
+        // Arrange
+        DateTime now = default, retryAt = default;
+        _states.Setup(s => s.RecordUnconfirmedAsync(VERSION, 3, It.IsAny<DateTime>(), It.IsAny<DateTime>()))
+            .Callback((LinkedInSessionVersion _, int _, DateTime n, DateTime r) => (now, retryAt) = (n, r))
+            .ReturnsAsync(false);
+
+        // Act
+        await CreateSut().ReportAsync(LinkedInAccess.Unconfirmed, VERSION);
+
+        // Assert
+        Assert.Equal(DateTime.UtcNow, now, TimeSpan.FromMinutes(1));
+        Assert.Equal(TimeSpan.FromMinutes(30), retryAt - now);
     }
 
     [Fact]

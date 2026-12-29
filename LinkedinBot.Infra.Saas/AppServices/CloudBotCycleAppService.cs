@@ -127,7 +127,7 @@ public class CloudBotCycleAppService
         var applied = 0;
         foreach (var (listing, job) in pending)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            await ThrowIfAccessLostAsync(cancellationToken);
             if (applied >= maxApplications)
                 break; // the rest keeps its status for the next run
 
@@ -138,6 +138,8 @@ public class CloudBotCycleAppService
         await RunExternalSearchAsync(page, search, allJobs.Select(j => j.JobUrl).ToHashSet(), cancellationToken);
 
         _logger.LogInformation("Search {SearchId}: applied to {Applied} job(s).", search.SearchPreferenceId, applied);
+        // A completed run saves its cookies again: never the ones of an access lost at the end.
+        await ThrowIfAccessLostAsync(cancellationToken);
         return CloudBotRunResult.Done;
     }
 

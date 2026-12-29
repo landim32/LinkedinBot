@@ -37,3 +37,8 @@ Os testes com páginas usam o Chromium do Playwright, com o LinkedIn imitado loc
 | `accessLost` gravado direto no banco | aparece no `GET /api/bot`; some ao salvar sessão (com `paused` mantido) e ao retomar |
 | Corrida do R4 no Postgres, 300 repetições (teste temporário, não versionado) | 191 gravadas e depois limpas, 109 descartadas; nenhuma perda ficou presa |
 | LinkedIn real, Worker local | **não feitos** (T055 e T057) |
+
+Os resultados acima são anteriores às correções da revisão do PR #66 (T059, migration `AddAccessRetryAt`).
+Depois delas (T060, 2026-12-29): build com 0 avisos e 0 erros; 789 testes unitários e 55 de API com Postgres
+descartável, 0 falhas; sem mudanças de modelo pendentes; `resume` limpa `access_retry_at` no Postgres. A corrida do R4
+não foi repetida.

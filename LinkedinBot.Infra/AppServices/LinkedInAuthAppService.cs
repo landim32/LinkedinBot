@@ -82,41 +82,75 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         // Only the dead login cookie: the others identify the browser LinkedIn already knows.
         await page.Context.ClearCookiesAsync(new BrowserContextClearCookiesOptions { Name = Selectors.AuthCookieName });
 
+        // Whether the last page LinkedIn answered with was a 429/5xx: that is not a refused login.
+        var unavailable = false;
+        void OnResponse(object? sender, IResponse response)
+        {
+            // IsNavigationRequest first: the frame of other requests (e.g. a service worker) may not be readable.
+            if (response.Request.IsNavigationRequest && response.Frame == page.MainFrame)
+                unavailable = IsUnavailable(response);
+        }
+
+        page.Response += OnResponse;
         try
         {
-            await SubmitLoginFormAsync(page, quiet: true).WaitAsync(cancellationToken);
-        }
-        catch (InvalidOperationException)
-        {
-            return LinkedInAccess.SessionExpired;
-        }
-
-        var error = page.GetByText(new Regex(Selectors.LoginErrorTextPattern, RegexOptions.IgnoreCase)).First;
-        var deadline = DateTime.UtcNow + LoginResultTimeout;
-        while (true)
-        {
-            var kind = LinkedInPageClassifier.Classify(page.Url);
-            if (kind == LinkedInPageKind.Feed && await HasAuthCookieAsync(page))
-                return LinkedInAccess.Confirmed;
-            if (kind == LinkedInPageKind.Verification)
-                return LinkedInAccess.VerificationRequired;
-            if (kind != LinkedInPageKind.Feed)
+            try
             {
-                if (await error.IsVisibleAsync())
-                    return LinkedInAccess.LoginRefused;
-                if (await IsVerificationPageAsync(page))
-                    return LinkedInAccess.VerificationRequired;
+                await SubmitLoginFormAsync(page, quiet: true).WaitAsync(cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                // No form: a verification page or a slow one, never proof that the session expired.
+                return LinkedInPageClassifier.Classify(page.Url) == LinkedInPageKind.Verification || await IsVerificationPageAsync(page)
+                    ? LinkedInAccess.VerificationRequired
+                    : LinkedInAccess.Unconfirmed;
             }
 
-            if (DateTime.UtcNow >= deadline)
-                break;
-            await Task.Delay(LoginPollInterval, cancellationToken);
-        }
+            // The form has a hidden copy: only the visible error counts.
+            var error = page.GetByText(new Regex(Selectors.LoginErrorTextPattern, RegexOptions.IgnoreCase))
+                .And(page.Locator(Selectors.VisibleElement))
+                .First;
+            var deadline = DateTime.UtcNow + LoginResultTimeout;
+            while (true)
+            {
+                try
+                {
+                    if (await ReadLoginResultAsync(page, error) is { } result)
+                        return result;
+                }
+                catch (PlaywrightException) when (!page.IsClosed)
+                {
+                    // The page navigated during the read ("Execution context was destroyed"): read it again.
+                }
 
-        return Uri.TryCreate(page.Url, UriKind.Absolute, out var uri)
-            && uri.AbsolutePath.StartsWith(Selectors.LoginSubmitPath, StringComparison.OrdinalIgnoreCase)
-                ? LinkedInAccess.LoginRefused
-                : LinkedInAccess.Unconfirmed;
+                if (DateTime.UtcNow >= deadline)
+                    break;
+                await Task.Delay(LoginPollInterval, cancellationToken);
+            }
+
+            return !unavailable
+                && Uri.TryCreate(page.Url, UriKind.Absolute, out var uri)
+                && uri.AbsolutePath.StartsWith(Selectors.LoginSubmitPath, StringComparison.OrdinalIgnoreCase)
+                    ? LinkedInAccess.LoginRefused
+                    : LinkedInAccess.Unconfirmed;
+        }
+        finally
+        {
+            page.Response -= OnResponse;
+        }
+    }
+
+    /// <summary>What the page says about the submitted login right now; null = nothing yet.</summary>
+    private static async Task<LinkedInAccess?> ReadLoginResultAsync(IPage page, ILocator error)
+    {
+        var kind = LinkedInPageClassifier.Classify(page.Url);
+        if (kind == LinkedInPageKind.Feed)
+            return await HasAuthCookieAsync(page) ? LinkedInAccess.Confirmed : null;
+        if (kind == LinkedInPageKind.Verification)
+            return LinkedInAccess.VerificationRequired;
+        if (await error.IsVisibleAsync())
+            return LinkedInAccess.LoginRefused;
+        return await IsVerificationPageAsync(page) ? LinkedInAccess.VerificationRequired : null;
     }
 
     private static async Task<bool> HasAuthCookieAsync(IPage page)

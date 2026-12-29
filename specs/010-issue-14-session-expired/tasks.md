@@ -113,6 +113,8 @@ O aviso por e-mail saiu do escopo por decisão do usuário (2026-12-28). T037 a 
 - [ ] T055 🔒 Conferir no LinkedIn real os sinais do R1, sem candidatura (itens 1 e 2 de "Conferir no LinkedIn real" em `specs/010-issue-14-session-expired/quickstart.md`); se preciso, ajustar só `LinkedinBot.Infra/Constants/Selectors.cs` e as páginas de teste. Não provocar senha errada nem verificação (depende de T022, T023)
 - [ ] T057 🔒 Execução real do Worker local, conforme `specs/010-issue-14-session-expired/quickstart.md`. **Pode enviar candidaturas de verdade**: combinar o limite antes. Se o login não chegar ao feed, parar na hora (depende de T054)
 - [X] T058 🔒 Commit com prefixo `fix:` citando `#14`, push de `010-issue-14-session-expired` e PR para `release/convertendo-para-saas`, incluindo `specs/010-issue-14-session-expired/`. Atualizar antes a partir da versão final do PR #65 e avisar no PR que ele vem primeiro. Sem merge (depende de T053, T054; antes do merge, T055 e T057)
+- [X] T059 Correções da revisão do PR #66 (2026-12-29), que prevalecem sobre T010, T012, T015, T017, T018 e T019: resultados do login (R2), `LogSafe` abaixo de `/checkpoint/` (R8), espera de 30 min após acesso não confirmado (`access_retry_at`, migration `AddAccessRetryAt`) e conferência do acesso antes de cada vaga e antes de concluir
+- [X] T060 Adaptar e ampliar os testes para T059 e repetir T052 e T053, registrando em `specs/010-issue-14-session-expired/quickstart.md` (depende de T059)
 
 ---
 

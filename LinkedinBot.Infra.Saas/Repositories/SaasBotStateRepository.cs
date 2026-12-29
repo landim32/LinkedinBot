@@ -63,13 +63,16 @@ public class SaasBotStateRepository : IBotStateRepository
             return true;
         });
 
-    public async Task<bool> RecordUnconfirmedAsync(LinkedInSessionVersion version, int maxRuns, DateTime now) =>
+    public async Task<bool> RecordUnconfirmedAsync(LinkedInSessionVersion version, int maxRuns, DateTime now, DateTime retryAt) =>
         await ChangeForSessionAsync(version, now, state =>
         {
             if (state.AccessLostAt is not null)
                 return false;
             if (++state.UnconfirmedRuns < maxRuns)
+            {
+                state.AccessRetryAt = retryAt;
                 return false;
+            }
             RecordLoss(state, LinkedInAccess.Unconfirmed, now);
             return true;
         });
@@ -77,23 +80,27 @@ public class SaasBotStateRepository : IBotStateRepository
     public Task ResetUnconfirmedAsync()
     {
         RequireUser();
-        return ExecuteAsync(_context.BotStates.Where(s => s.UnconfirmedRuns > 0),
-            s => s.SetProperty(e => e.UnconfirmedRuns, 0));
+        return ExecuteAsync(_context.BotStates.Where(s => s.UnconfirmedRuns > 0 || s.AccessRetryAt != null),
+            s => s.SetProperty(e => e.UnconfirmedRuns, 0)
+                .SetProperty(e => e.AccessRetryAt, (DateTime?)null));
     }
 
     public Task ClearAccessLostAsync(DateTime now)
     {
         RequireUser();
-        return ExecuteAsync(_context.BotStates.Where(s => s.AccessLostAt != null || s.UnconfirmedRuns > 0),
+        return ExecuteAsync(
+            _context.BotStates.Where(s => s.AccessLostAt != null || s.UnconfirmedRuns > 0 || s.AccessRetryAt != null),
             s => s.SetProperty(e => e.AccessLostAt, (DateTime?)null)
                 .SetProperty(e => e.AccessLostReason, (LinkedInAccess?)null)
                 .SetProperty(e => e.UnconfirmedRuns, 0)
+                .SetProperty(e => e.AccessRetryAt, (DateTime?)null)
                 .SetProperty(e => e.UpdatedAt, now));
     }
 
     private static void RecordLoss(BotState state, LinkedInAccess reason, DateTime now)
     {
         state.UnconfirmedRuns = 0;
+        state.AccessRetryAt = null;
         if (state.AccessLostAt is not null)
             return;
 
@@ -138,6 +145,12 @@ public class SaasBotStateRepository : IBotStateRepository
             {
                 // The row was created at the same time (the user's first pause): do it again over it.
                 DetachStates();
+            }
+            catch
+            {
+                // Left in the shared context, the next save would write it without the session check.
+                DetachStates();
+                throw;
             }
         }
     }

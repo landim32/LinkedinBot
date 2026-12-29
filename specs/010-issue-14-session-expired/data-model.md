@@ -18,6 +18,7 @@
 | `AccessLostAt` | `access_lost_at` | `timestamp`, anulável | Preenchida = pausado por perda de acesso |
 | `AccessLostReason` | `access_lost_reason` | `integer`, anulável | Preenchida junto com `access_lost_at` |
 | `UnconfirmedRuns` | `unconfirmed_runs` | `integer`, `DEFAULT 0` | Execuções seguidas sem confirmação |
+| `AccessRetryAt` | `access_retry_at` | `timestamp`, anulável | Nenhuma execução começa antes dessa hora; nula = sem espera |
 
 `IsStopped` (calculada): `Paused || AccessLostAt != null`.
 
@@ -25,22 +26,25 @@ Migration `AddAccessLost`, depois de `AddExternalApplyUrl`: `Up` só adiciona co
 como pausas do usuário. `Down` remove as colunas: quem estava pausado só por perda de acesso volta a rodar.
 Sem índice novo: há no máximo uma linha por usuário.
 
+Migration `AddAccessRetryAt`, depois de `AddAccessLost`: só a coluna `access_retry_at`. `Down` a remove, e as esperas em
+andamento acabam.
+
 Sem linha em `bot_states` = em funcionamento, como hoje. Registrar uma perda ou uma execução sem confirmação cria a linha.
 
 ### Mudanças
 
-| Evento | Pausa do usuário | Perda de acesso | `unconfirmed_runs` |
-|---|---|---|---|
-| Acesso confirmado | - | - | 0 |
-| `Unconfirmed`, 1ª ou 2ª seguida | - | - | +1 |
-| `Unconfirmed`, 3ª seguida | - | Registra | 0 |
-| `SessionExpired`, `VerificationRequired`, `LoginRefused` | - | Registra | 0 |
-| Perda com a sessão já trocada ou removida | - | Descartada | - |
-| Usuário pausa | Liga | - | - |
-| Usuário retoma | Desliga | Limpa | 0 |
-| Usuário salva sessão ou credenciais | - | Limpa | 0 |
-| Cookies renovados pelo bot | - | - | - |
-| Usuário apaga credenciais ou desconecta | - | - | - |
+| Evento | Pausa do usuário | Perda de acesso | `unconfirmed_runs` | `access_retry_at` |
+|---|---|---|---|---|
+| Acesso confirmado | - | - | 0 | Limpa |
+| `Unconfirmed`, 1ª ou 2ª seguida | - | - | +1 | Agora + 30 min |
+| `Unconfirmed`, 3ª seguida | - | Registra | 0 | Limpa |
+| `SessionExpired`, `VerificationRequired`, `LoginRefused` | - | Registra | 0 | Limpa |
+| Perda com a sessão já trocada ou removida | - | Descartada | - | - |
+| Usuário pausa | Liga | - | - | - |
+| Usuário retoma | Desliga | Limpa | 0 | Limpa |
+| Usuário salva sessão ou credenciais | - | Limpa | 0 | Limpa |
+| Cookies renovados pelo bot | - | - | - | - |
+| Usuário apaga credenciais ou desconecta | - | - | - | - |
 
 Uma perda já registrada não é registrada de novo: mantém data e motivo.
 

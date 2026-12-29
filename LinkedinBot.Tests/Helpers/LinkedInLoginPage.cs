@@ -12,6 +12,9 @@ public sealed class LinkedInLoginPage : IAsyncDisposable
         "document.cookie = 'li_at=new; domain=.linkedin.com; path=/'; location.href = '/feed/';";
     public const string CHALLENGE = "location.href = '/checkpoint/challenge/abc';";
     public const string REFUSE = "document.body.insertAdjacentHTML('beforeend', '<p>Senha incorreta</p>');";
+    public const string REFUSE_WITH_A_HIDDEN_COPY_FIRST =
+        "document.body.insertAdjacentHTML('beforeend', '<p style=\"display:none\">Senha incorreta</p><p>Senha incorreta</p>');";
+    public const string SUBMIT = "location.href = '/checkpoint/lg/login-submit';";
     public const string NOTHING = "";
 
     private IPlaywright? _playwright;
@@ -24,8 +27,11 @@ public sealed class LinkedInLoginPage : IAsyncDisposable
     public async Task<int> SubmitsAsync() => await Page.EvaluateAsync<int>("() => Number(localStorage.getItem('submits'))");
 
     /// <param name="onSubmit">JavaScript run when the form is submitted.</param>
+    /// <param name="submitStatus">Status of the page <see cref="SUBMIT"/> goes to.</param>
+    /// <param name="noForm">The login page without the form.</param>
     public static async Task<LinkedInLoginPage> OpenAsync(string onSubmit = NOTHING, string feed = "<p>Feed</p>",
-        int feedStatus = 200, bool loginForm = true, bool offline = false)
+        int feedStatus = 200, bool loginForm = true, bool offline = false,
+        int submitStatus = 200, string noForm = "<p>Outra página</p>")
     {
         var result = new LinkedInLoginPage { _playwright = await Playwright.CreateAsync() };
         result._browser = await result._playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
@@ -41,7 +47,7 @@ public sealed class LinkedInLoginPage : IAsyncDisposable
                 };
               </script>
               """
-            : "<p>Outra página</p>";
+            : noForm;
         await result.Context.RouteAsync("**/*", async route =>
         {
             if (offline)
@@ -54,7 +60,7 @@ public sealed class LinkedInLoginPage : IAsyncDisposable
             var isFeed = path.StartsWith("/feed");
             await route.FulfillAsync(new RouteFulfillOptions
             {
-                Status = isFeed ? feedStatus : 200,
+                Status = isFeed ? feedStatus : path == "/checkpoint/lg/login-submit" ? submitStatus : 200,
                 ContentType = "text/html; charset=utf-8",
                 Body = "<meta charset=\"utf-8\">" + (path.StartsWith("/login") ? form : isFeed ? feed : "<p>page</p>")
             });

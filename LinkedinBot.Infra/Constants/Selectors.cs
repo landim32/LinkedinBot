@@ -92,6 +92,7 @@ public static class Selectors
 
     // Generic
     public const string VisibleInput = "input:visible";
+    public const string VisibleElement = "*:visible";
     public const string PageBody = "body";
 
     // Pagination ("Página N" buttons)

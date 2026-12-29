@@ -23,7 +23,9 @@ o que depende disso está marcado como **A conferir**.
 
 - **Decision**: método novo `TryLogInAsync` em `ILinkedInAuthAppService`, que devolve um resultado e aproveita o preenchimento do formulário de `EnsureLoggedInAsync`. Uma tentativa, até 15 s de espera, sem captura de tela.
 - **Rationale**: `EnsureLoggedInAsync` espera 120 s pela verificação (contra o FR-004), só informa falha por exceção genérica e grava captura de tela com o e-mail do usuário. O bot local continua usando esse método, sem mudança. É o mesmo desenho de `TryApplyAsync` (#12).
-- **Login recusado x lentidão**: só é "recusado" com sinal claro (mensagem de erro do formulário ou `/checkpoint/lg/login-submit`). Sem sinal, é "não confirmado". O risco é uma senha errada não reconhecida ser tentada em até 3 execuções antes da pausa.
+- **Login recusado x lentidão**: só é "recusado" com sinal claro (mensagem de erro **visível** do formulário ou `/checkpoint/lg/login-submit` ao fim da espera). Sem sinal, ou com resposta 429/5xx ao envio (mesmo nesse endereço), é "não confirmado". Uma navegação durante a leitura da página não encerra a espera. O risco é uma senha errada não reconhecida ser tentada em até 3 execuções antes da pausa.
+- **Formulário que não aparece**: verificação necessária se a página for de verificação; senão, "não confirmado". Não prova que a sessão expirou.
+- **Espera após "não confirmado"** (revisão do PR #66, 2026-12-29): o dispatcher espera 30 minutos (`LinkedInAccessService.UNCONFIRMED_RETRY_DELAY`) antes de outra execução do usuário. Sem ela, uma queda curta com várias buscas vencidas somaria 3 execuções seguidas em minutos, e a senha seria reenviada logo em seguida.
 - **Alternatives considered**: interpretar as exceções do método atual (frágil e mantém os 120 s).
 - **A conferir**: o texto do erro de senha no layout atual. Provocar esse erro usa uma tentativa de login real, só com o aval do usuário.
 
@@ -52,7 +54,7 @@ Removidos: o aviso por e-mail saiu do escopo por decisão do usuário (2026-12-2
 
 ## R8. Endereços de verificação nos logs
 
-- **Decision**: `LogSafe.Of(ex)` troca, na mensagem da exceção, a query e o fragmento dos endereços do LinkedIn, e devolve a própria exceção quando não há nada a trocar. A busca passa a registrar o endereço sem query e a respeitar `Browser:SaveDiagnostics`.
+- **Decision**: `LogSafe.Of(ex)` troca, na mensagem da exceção, a query e o fragmento dos endereços do LinkedIn e tudo abaixo de `/checkpoint/` (o identificador do desafio vai no caminho), e devolve a própria exceção quando não há nada a trocar. Vale também para a exceção interna de uma execução cancelada por tempo. A busca passa a registrar o endereço sem query e a respeitar `Browser:SaveDiagnostics`.
 - **Rationale**: as mensagens do Playwright podem trazer o endereço para onde a página foi, e o da verificação identifica o desafio. Hoje a busca sem resultados registra `page.Url` inteiro e salva tela e HTML mesmo na nuvem; com a sessão caída, seria a página de verificação.
 - **Efeito no bot local**: `SaveDiagnostics` tem padrão `true`, então os arquivos continuam sendo salvos; muda só o corte da query no log.
 - **Alternatives considered**: não registrar a exceção (perde diagnóstico).

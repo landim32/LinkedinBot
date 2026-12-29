@@ -30,13 +30,14 @@ public interface IBotStateRepository
 
     /// <summary>
     /// Counts a run whose access could not be confirmed; at <paramref name="maxRuns"/> in a row records the loss and
-    /// returns true. Same session condition as <see cref="TryRecordAccessLostAsync"/>.
+    /// returns true. Before that, no run of the user starts until <paramref name="retryAt"/>. Same session condition
+    /// as <see cref="TryRecordAccessLostAsync"/>.
     /// </summary>
-    Task<bool> RecordUnconfirmedAsync(LinkedInSessionVersion version, int maxRuns, DateTime now);
+    Task<bool> RecordUnconfirmedAsync(LinkedInSessionVersion version, int maxRuns, DateTime now, DateTime retryAt);
 
-    /// <summary>A confirmed access ends the unconfirmed count.</summary>
+    /// <summary>A confirmed access ends the unconfirmed count and its wait.</summary>
     Task ResetUnconfirmedAsync();
 
-    /// <summary>Removes the loss and the count; the user's own pause stays. Creates nothing.</summary>
+    /// <summary>Removes the loss, the count and the wait; the user's own pause stays. Creates nothing.</summary>
     Task ClearAccessLostAsync(DateTime now);
 }

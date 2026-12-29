@@ -138,9 +138,10 @@ public class CloudBotRunAppService : ICloudBotRunAppService
             catch (Exception ex) when (runToken.IsCancellationRequested)
             {
                 // Closing the context aborts the pending Playwright call ("target closed").
+                // RunAsync lets cancellations through as they are, so the inner exception is cleaned here.
                 if (cancellationToken.IsCancellationRequested)
                     throw ex as OperationCanceledException
-                        ?? new OperationCanceledException("The run was cancelled (timeout or shutdown).", ex, cancellationToken);
+                        ?? new OperationCanceledException("The run was cancelled (timeout or shutdown).", LogSafe.Of(ex), cancellationToken);
 
                 // Closed by the watchdog (stuck) or a browser crash: a failed attempt, retried by the queue.
                 throw new InvalidOperationException("The browser context was closed before the run finished.", ex);

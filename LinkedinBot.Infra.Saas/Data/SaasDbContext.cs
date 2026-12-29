@@ -305,6 +305,7 @@ public class SaasDbContext : DbContext
             entity.Property(e => e.AccessLostAt).HasColumnName("access_lost_at");
             entity.Property(e => e.AccessLostReason).HasColumnName("access_lost_reason").HasConversion<int?>();
             entity.Property(e => e.UnconfirmedRuns).HasColumnName("unconfirmed_runs").HasDefaultValue(0).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.AccessRetryAt).HasColumnName("access_retry_at");
             entity.Ignore(e => e.IsStopped);
             entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
 

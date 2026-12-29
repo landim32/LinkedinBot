@@ -81,6 +81,7 @@ verificar que o aviso some e que as buscas voltam a ser agendadas.
 
 - **Lentidão, queda de rede ou página do LinkedIn que não carrega**: não é perda de acesso. A execução termina sem processar vagas, e o bot não é pausado nem o usuário avisado.
 - **O acesso não pôde ser confirmado em 3 execuções seguidas**: o bot é pausado com o motivo "acesso não confirmado" e o usuário é avisado. Uma execução com acesso confirmado zera a contagem.
+- **Uma queda curta de rede com várias buscas vencidas**: depois de um acesso não confirmado, a próxima execução do usuário espera 30 minutos, para que a queda não some 3 execuções seguidas em poucos minutos. Acesso confirmado, reconexão ou retomada encerram a espera (decisão da revisão do PR #66, 2026-12-29).
 - **O usuário reconecta enquanto uma execução com a sessão antiga ainda roda**: a queda da sessão antiga não pausa o bot nem gera aviso.
 - **O usuário pausa o bot durante a execução que perde o acesso**: valem as duas coisas: o aviso de reconexão é criado e a pausa do usuário é mantida.
 - **A sessão cai logo após o envio de uma candidatura**: a candidatura continua registrada, como hoje.
@@ -99,7 +100,7 @@ verificar que o aviso some e que as buscas voltam a ser agendadas.
 - **FR-002**: Toda perda de acesso DEVE ter um destes motivos: sessão expirada, verificação necessária, login recusado ou acesso não confirmado.
 - **FR-003**: Se a sessão expirou e há credenciais guardadas, o bot DEVE tentar entrar com elas uma única vez por execução, no início; a perda só é declarada se essa tentativa falhar. Se a sessão cair no meio da execução, o bot NÃO DEVE tentar entrar de novo.
 - **FR-004**: O bot NÃO DEVE tentar resolver verificações de segurança nem esperar que alguém as conclua na nuvem.
-- **FR-005**: Falhas de rede, lentidão ou página não carregada NÃO DEVEM ser tratadas como perda de acesso; se o acesso não puder ser confirmado em 3 execuções seguidas, o bot DEVE ser pausado com o motivo "acesso não confirmado".
+- **FR-005**: Falhas de rede, lentidão ou página não carregada NÃO DEVEM ser tratadas como perda de acesso; se o acesso não puder ser confirmado em 3 execuções seguidas, o bot DEVE ser pausado com o motivo "acesso não confirmado". Depois de cada acesso não confirmado, nenhuma execução do usuário DEVE começar por 30 minutos, salvo reconexão ou retomada (decisão da revisão do PR #66, 2026-12-29).
 
 **Pausa**
 
@@ -129,7 +130,7 @@ verificar que o aviso some e que as buscas voltam a ser agendadas.
 
 ### Key Entities
 
-- **Situação do bot do usuário**: passa a guardar, além da pausa do usuário, a necessidade de reconexão, com motivo, data da detecção e a contagem de execuções seguidas sem confirmação do acesso.
+- **Situação do bot do usuário**: passa a guardar, além da pausa do usuário, a necessidade de reconexão, com motivo, data da detecção, a contagem de execuções seguidas sem confirmação do acesso e até quando esperar depois de uma delas.
 - **Motivo da perda de acesso**: sessão expirada, verificação necessária, login recusado ou acesso não confirmado.
 - **Execução do bot**: registro existente, que passa a mostrar o motivo específico.
 

@@ -17,7 +17,7 @@ tenta de novo a cada intervalo. O plano:
 
 **Language/Version**: C# / .NET 8.0
 **Primary Dependencies**: EF Core 9.x, Hangfire 1.8.x, Microsoft.Playwright 1.49.0. Nenhum pacote nem serviço externo novo.
-**Storage**: PostgreSQL, schema `saas`: 6 colunas em `bot_states`, 1 migration (`AddAccessLost`). Bancos do bot local não mudam
+**Storage**: PostgreSQL, schema `saas`: 4 colunas em `bot_states`, 2 migrations (`AddAccessLost` e `AddAccessRetryAt`). Bancos do bot local não mudam
 **Testing**: xUnit + Moq em `LinkedinBot.Tests`; LinkedIn imitado no Chromium do Playwright; `LinkedinBot.ApiTests` para o contrato
 **Target Platform**: Linux (Api e CloudWorker em Docker)
 **Project Type**: backend .NET (camada SaaS), com mudanças em serviços compartilhados com o bot local
@@ -50,19 +50,19 @@ tenta de novo a cada intervalo. O plano:
 | Infra | `Constants/Selectors.cs` | Caminhos de login e verificação; texto de erro do login |
 | Infra | `AppServices/LinkedInPageClassifier.cs` (novo, `public static`) | Endereço → feed, login, verificação ou outra |
 | Infra | `AppServices/LinkedInAuthAppService.cs` | `TryLogInAsync`; o preenchimento do formulário ganha a opção de não salvar telas |
-| Infra | `AppServices/LogSafe.cs` (novo, `public static`) | Remove query e fragmento de endereços do LinkedIn nas exceções |
+| Infra | `AppServices/LogSafe.cs` (novo, `public static`) | Remove query, fragmento e tudo abaixo de `/checkpoint/` de endereços do LinkedIn nas exceções |
 | Infra | `AppServices/LinkedInSearchAppService.cs`, `LinkedInApplyAppService.cs` | `LogSafe` ao registrar exceções; na busca, endereço sem query e respeito a `SaveDiagnostics` |
 | Domain.Saas | `Models/BotState.cs`, `Models/BotRun.cs` | Campos e motivos |
 | Domain.Saas | `Repositories/Interfaces/IBotStateRepository.cs` | `TryRecordAccessLostAsync`, `RecordUnconfirmedAsync`, `ResetUnconfirmedAsync`, `ClearAccessLostAsync` |
-| Domain.Saas | `Services/LinkedInAccessService.cs` + interface (novo) | Recebe o resultado e a versão da sessão; decide contar, pausar ou descartar; devolve o motivo da execução |
+| Domain.Saas | `Services/LinkedInAccessService.cs` + interface (novo) | Recebe o resultado e a versão da sessão; decide contar (com espera de 30 min até a próxima execução), pausar ou descartar; devolve o motivo da execução |
 | Domain.Saas | `Services/BotService.cs` | `AccessLost` na situação; retomar limpa as duas pausas |
 | Domain.Saas | `Services/BotRunService.cs` | Também pula a execução com perda registrada, com o motivo específico |
 | Domain.Saas | `Services/LinkedInSessionService.cs` | Salvar sessão ou credenciais limpa a perda, depois de gravar |
 | Infra.Saas | `AppServices/AccessWatch.cs` (novo, `internal`) | Observa a página e confere o acesso |
 | Infra.Saas | `AppServices/CloudBotCycleAppService.cs` | Login novo, conferências e parada (ver abaixo) |
 | Infra.Saas | `AppServices/CloudBotRunAppService.cs` | Informa o resultado a `ILinkedInAccessService`, com a versão da sessão |
-| Infra.Saas | `Repositories/SaasBotStateRepository.cs`, `SaasBotQueueStoreRepository.cs` | Operações acima; `UpdateAsync` grava só o que mudou; `ListDueAsync` exclui quem perdeu o acesso |
-| Infra.Saas | `Data/SaasDbContext.cs` + migration `AddAccessLost` | Colunas |
+| Infra.Saas | `Repositories/SaasBotStateRepository.cs`, `SaasBotQueueStoreRepository.cs` | Operações acima; `UpdateAsync` grava só o que mudou; `ListDueAsync` exclui quem perdeu o acesso ou está na espera (`access_retry_at`) |
+| Infra.Saas | `Data/SaasDbContext.cs` + migrations `AddAccessLost` e `AddAccessRetryAt` | Colunas |
 | Application | `SaasInitializer.cs` | Registros (inclui `IUserRepository` no CloudWorker), validação e job recorrente |
 | CloudWorker | `Program.cs` | `Warning` sem token; agenda o job novo |
 | CloudWorker | `appsettings.example.json`, `docker-compose.yml`, `.env.example` | Seções e variáveis novas (`devops-engineer`) |
@@ -77,9 +77,11 @@ abrir /feed → acesso confirmado, verificação ou não confirmado: devolver
 login ou li_at ausente:
     sem credenciais → SessionExpired
     com credenciais → apagar só o cookie li_at, abrir /login, preencher e enviar UMA vez, esperar até 15 s:
-        feed → Confirmed | verificação → VerificationRequired | erro do formulário → LoginRefused
-        campos não encontrados → SessionExpired
-        outro caso ou tempo esgotado → Unconfirmed
+        feed → Confirmed | verificação → VerificationRequired | erro visível do formulário → LoginRefused
+        formulário não aparece → VerificationRequired se a página for de verificação; senão, Unconfirmed
+        navegação durante a leitura → continuar esperando
+        tempo esgotado em /checkpoint/lg/login-submit, sem resposta 429/5xx → LoginRefused
+        outro caso, tempo esgotado ou resposta 429/5xx → Unconfirmed
 ```
 
 O cancelamento da execução é conferido antes de usar o resultado: contexto fechado nunca vira perda de acesso.
@@ -91,6 +93,7 @@ O cancelamento da execução é conferido antes de usar o resultado: contexto fe
 | Momento | Se o acesso caiu |
 |---|---|
 | Depois da coleta das simplificadas, com ou sem erro | Para antes de registrar as vagas coletadas |
+| Antes de cada vaga e antes de concluir a execução | Para; as vagas restantes mantêm o status |
 | Antes de registrar "tipo não identificado" e depois de obter a URL externa | Para sem gravar a decisão |
 | Depois de abrir a vaga, antes da candidatura | Para; a vaga continua em `AutoApply` |
 | Depois da candidatura: enviada ou sem confirmação | Grava o resultado primeiro, como hoje, e então para |
@@ -111,7 +114,7 @@ transação:
 ```
 
 Se a linha de `bot_states` for criada ao mesmo tempo por outra requisição, a transação é refeita uma vez. "Não
-confirmado" usa a mesma transação para contar e, na 3ª vez, registrar a perda. Se gravar a pausa falhar, a execução
+confirmado" usa a mesma transação para contar e gravar a espera (`access_retry_at`) e, na 3ª vez, registrar a perda. Se gravar a pausa falhar, a execução
 falha e a fila a repete, como em qualquer erro de banco.
 
 ### Testes (FR-022)

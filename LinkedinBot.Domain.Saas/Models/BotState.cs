@@ -23,6 +23,8 @@ public class BotState
     /// <summary>Runs in a row whose access could not be confirmed.</summary>
     public int UnconfirmedRuns { get; set; }
 
+    /// <summary>After an unconfirmed access: no run starts before this time. Null = no wait.</summary>
+    public DateTime? AccessRetryAt { get; set; }
 
     public bool IsStopped => Paused || AccessLostAt != null;
 }

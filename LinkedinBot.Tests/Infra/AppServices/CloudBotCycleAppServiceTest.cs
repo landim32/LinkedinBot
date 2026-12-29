@@ -236,6 +236,48 @@ public class CloudBotCycleAppServiceTest
     }
 
     [Fact]
+    public async Task RunAsync_ShouldReportTheLostAccess_WhenLoggedOutDismissingTheLastJob_WithoutTimeForTheSecondSearch()
+    {
+        // Arrange
+        var clock = new ManualTimeProvider();
+        var run = new CloudRunContext();
+        run.Configure(_searchPreference, "# CV", null, null, new CloudBrowserSettings(), clock.GetUtcNow().AddMinutes(-1), clock);
+        var job = Job(1);
+        Found(job);
+        Analyzed(job, false);
+        _search.Setup(s => s.DismissJobAsync(_page.Object, job.JobUrl)).Callback(LogOut).Returns(Task.CompletedTask);
+
+        // Act
+        var result = await CreateSut(run: run).RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert: a completed run would save the cookies of the ended session
+        Assert.Equal(LinkedInAccess.SessionExpired, result.LostAccess);
+        Assert.Equal(JobStatus.Incompatible, Stored(job).Status);
+        _search.Verify(s => s.CollectAllKindsAsync(It.IsAny<IPage>(), It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(),
+            It.IsAny<Func<bool>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotAnalyzeTheNextJob_WhenLoggedOutDismissingAJob()
+    {
+        // Arrange
+        var dismissed = Job(1);
+        var next = Job(2);
+        Found(dismissed, next);
+        Analyzed(dismissed, false);
+        Analyzed(next, false);
+        _search.Setup(s => s.DismissJobAsync(_page.Object, dismissed.JobUrl)).Callback(LogOut).Returns(Task.CompletedTask);
+
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(LinkedInAccess.SessionExpired, result.LostAccess);
+        Assert.Equal(JobStatus.Found, Stored(next).Status);
+        _analyzer.Verify(a => a.EvaluateJobAsync(next, It.IsAny<double>()), Times.Never);
+    }
+
+    [Fact]
     public async Task RunAsync_ShouldStopTheRun_WhenLoggedOutInTheSecondSearch()
     {
         // Arrange

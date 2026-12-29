@@ -761,10 +761,12 @@ When a run finds the user logged out, the bot stops for that user: no new runs, 
 
 | `reason` | What happened | How to get running again |
 |---|---|---|
-| `SessionExpired` | The session ended and there are no stored credentials (or the login form did not show up) | Send a new session |
+| `SessionExpired` | The session ended and there are no stored credentials (or it ended during a run) | Send a new session |
 | `VerificationRequired` | LinkedIn asked for a security verification (never solved by the bot) | Complete it in your browser, then send a new session |
 | `LoginRefused` | LinkedIn refused the stored e-mail/password (one attempt per run) | Fix the credentials or send a new session |
 | `Unconfirmed` | The access could not be confirmed in 3 runs in a row | `POST /api/bot/resume`, or reconnect |
+
+A network failure, a LinkedIn error (429/5xx) or a login form that does not show up only counts as an unconfirmed access: the bot only stops at the third in a row, and before that the user's next run waits 30 minutes. A confirmed access, a reconnection or `POST /api/bot/resume` ends the wait.
 
 Saving a new session or credentials resumes the bot by itself (unless the user also paused it).
 
@@ -835,6 +837,8 @@ dotnet ef database update AddBotQueue --project LinkedinBot.Infra.Saas --startup
 | `Failed` | `Failed` |
 
 Deleted: the whole `saas.job_status_transitions` table and the `found_at`, `processing_attempts`, `search_preference_id` and `should_apply` columns of `saas.user_jobs`. `analyzed_at` becomes required again (jobs never analyzed get their `found_at`).
+
+Reverting to `AddBotQueue` also undoes every later migration, including `AddAccessLost` and `AddAccessRetryAt` (`access_lost_at`, `access_lost_reason`, `unconfirmed_runs` and `access_retry_at` of `saas.bot_states`): users stopped only by a lost LinkedIn access run again.
 
 All require `Authorization: Bearer {token}`. Invalid query `400`; another user's job `404`. `reason` is a fixed message or the AI's reasoning, never error details.
 

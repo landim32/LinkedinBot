@@ -26,9 +26,24 @@ public class LogSafeTest
     }
 
     [Theory]
+    [InlineData("navigated to \"https://www.linkedin.com/checkpoint/challenge/CHALLENGE-ID\" now")]
+    [InlineData("navigated to \"https://www.linkedin.com/checkpoint/challenge/CHALLENGE-ID?token=SECRET\" now")]
+    public void Of_ShouldRemoveTheIdOfAVerification_WithAndWithoutAQuery(string message)
+    {
+        // Act
+        var text = LogSafe.Of(Thrown(message)).ToString();
+
+        // Assert
+        Assert.DoesNotContain("CHALLENGE-ID", text);
+        Assert.DoesNotContain("SECRET", text);
+        Assert.Contains("\"https://www.linkedin.com/checkpoint\" now", text);
+    }
+
+    [Theory]
     [InlineData("Timeout 30000ms exceeded")]
     [InlineData("at https://www.linkedin.com/jobs/view/1/")]
     [InlineData("at https://example.com/apply?ref=1")]
+    [InlineData("at https://example.com/checkpoint/challenge/1")]
     public void Of_ShouldKeepTheSameException_WhenThereIsNothingToRemove(string message)
     {
         var exception = Thrown(message);
@@ -37,9 +52,13 @@ public class LogSafeTest
     }
 
     [Theory]
-    [InlineData("https://www.linkedin.com/checkpoint/x?a=1#b", "https://www.linkedin.com/checkpoint/x")]
+    [InlineData("https://www.linkedin.com/checkpoint/x?a=1#b", "https://www.linkedin.com/checkpoint")]
+    [InlineData("https://www.linkedin.com/checkpoint/challenge/CHALLENGE-ID", "https://www.linkedin.com/checkpoint")]
+    [InlineData("https://www.linkedin.com/checkpoint/challenge/CHALLENGE-ID?token=1", "https://www.linkedin.com/checkpoint")]
+    [InlineData("https://www.linkedin.com/jobs/view/1/", "https://www.linkedin.com/jobs/view/1/")]
+    [InlineData("https://example.com/checkpoint/challenge/1", "https://example.com/checkpoint/challenge/1")]
     [InlineData("relative/page?a=1", "relative/page")]
     [InlineData(null, "")]
-    public void UrlWithoutQuery_ShouldCutQueryAndFragment(string? url, string expected) =>
+    public void UrlWithoutQuery_ShouldCutQueryAndFragment_AndTheIdOfAVerification(string? url, string expected) =>
         Assert.Equal(expected, LogSafe.UrlWithoutQuery(url));
 }

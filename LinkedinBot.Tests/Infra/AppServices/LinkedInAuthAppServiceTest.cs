@@ -93,6 +93,7 @@ public class LinkedInAuthAppServiceTest
     [BrowserTheory]
     [InlineData(LinkedInLoginPage.CHALLENGE, LinkedInAccess.VerificationRequired)]
     [InlineData(LinkedInLoginPage.REFUSE, LinkedInAccess.LoginRefused)]
+    [InlineData(LinkedInLoginPage.REFUSE_WITH_A_HIDDEN_COPY_FIRST, LinkedInAccess.LoginRefused)]
     [InlineData(LinkedInLoginPage.NOTHING, LinkedInAccess.Unconfirmed)]
     public async Task TryLogInAsync_ShouldSubmitOnce_AndReadTheAnswer(string onSubmit, LinkedInAccess expected)
     {
@@ -112,11 +113,59 @@ public class LinkedInAuthAppServiceTest
     }
 
     [BrowserFact]
-    public async Task TryLogInAsync_ShouldReportAnExpiredSession_WhenTheLoginFormDoesNotShowUp()
+    public async Task TryLogInAsync_ShouldNotConfirmNorCallItExpired_WhenTheLoginFormDoesNotShowUp()
     {
         await using var linkedIn = await LinkedInLoginPage.OpenAsync(loginForm: false);
 
-        Assert.Equal(LinkedInAccess.SessionExpired, await CreateSut().TryLogInAsync(linkedIn.Page, CancellationToken.None));
+        Assert.Equal(LinkedInAccess.Unconfirmed, await CreateSut().TryLogInAsync(linkedIn.Page, CancellationToken.None));
+    }
+
+    [BrowserFact]
+    public async Task TryLogInAsync_ShouldReportAVerification_WhenTheLoginTurnsIntoAChallengeWithoutAForm()
+    {
+        // Arrange: only the address tells it is a verification
+        await using var linkedIn = await LinkedInLoginPage.OpenAsync(loginForm: false,
+            noForm: "<script>history.replaceState(null, '', '/checkpoint/challenge/abc')</script>");
+
+        // Act
+        var access = await CreateSut().TryLogInAsync(linkedIn.Page, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(LinkedInAccess.VerificationRequired, access);
+    }
+
+    [BrowserTheory]
+    [InlineData(503, LinkedInAccess.Unconfirmed)]
+    [InlineData(429, LinkedInAccess.Unconfirmed)]
+    [InlineData(200, LinkedInAccess.LoginRefused)]
+    public async Task TryLogInAsync_ShouldCallItRefused_OnlyWhenLinkedInAnsweredTheSubmit(int status, LinkedInAccess expected)
+    {
+        // Arrange: the submit stays at its own address, without an error text
+        await using var linkedIn = await LinkedInLoginPage.OpenAsync(LinkedInLoginPage.SUBMIT, submitStatus: status);
+
+        // Act
+        var access = await CreateSut().TryLogInAsync(linkedIn.Page, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(expected, access);
+        Assert.EndsWith("/checkpoint/lg/login-submit", linkedIn.Page.Url);
+        Assert.Equal(1, await linkedIn.SubmitsAsync());
+    }
+
+    [BrowserFact]
+    public async Task TryLogInAsync_ShouldReadAgain_WhenAReadAfterTheSubmitFailsWithThePageOpen()
+    {
+        // Arrange
+        await using var linkedIn = await LinkedInLoginPage.OpenAsync(LinkedInLoginPage.ACCEPT);
+        var page = PageFailingOneRead.Over(linkedIn.Page, out var failing);
+
+        // Act
+        var access = await CreateSut().TryLogInAsync(page, CancellationToken.None);
+
+        // Assert
+        Assert.True(failing.Failed);
+        Assert.Equal(LinkedInAccess.Confirmed, access);
+        Assert.Equal(1, await linkedIn.SubmitsAsync());
     }
 
     [BrowserTheory]

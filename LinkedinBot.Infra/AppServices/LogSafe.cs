@@ -3,12 +3,12 @@ using System.Text.RegularExpressions;
 namespace LinkedinBot.Infra.AppServices;
 
 /// <summary>
-/// Keeps LinkedIn query strings and fragments out of the logs: the ones of a verification page identify the
-/// challenge, and Playwright messages quote the address the page went to (constitution, Principle V).
+/// Keeps LinkedIn query strings, fragments and everything below /checkpoint/ out of the logs: on a verification page
+/// they identify the challenge, and Playwright messages quote the address the page went to (constitution, Principle V).
 /// </summary>
 public static partial class LogSafe
 {
-    [GeneratedRegex(@"(?<address>https?://(?:[\w-]+\.)*linkedin\.com(?::\d+)?(?:/[^\s""'<>?#]*)?)[?#][^\s""'<>]*",
+    [GeneratedRegex(@"(?<address>https?://(?:[\w-]+\.)*linkedin\.com(?::\d+)?(?:/checkpoint(?=[/?#])|(?:/[^\s""'<>?#]*)?(?=[?#])))[/?#][^\s""'<>]*",
         RegexOptions.IgnoreCase)]
     private static partial Regex LinkedInAddressWithExtras();
 
@@ -16,14 +16,14 @@ public static partial class LogSafe
     public static Exception Of(Exception exception) =>
         LinkedInAddressWithExtras().IsMatch(exception.ToString()) ? new SanitizedException(exception) : exception;
 
-    /// <summary>The address without query string or fragment.</summary>
+    /// <summary>The address without query string or fragment; a LinkedIn verification page only as ".../checkpoint".</summary>
     public static string UrlWithoutQuery(string? url)
     {
         if (string.IsNullOrEmpty(url))
             return string.Empty;
 
         return Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            ? uri.GetLeftPart(UriPartial.Path)
+            ? Clean(uri.GetLeftPart(UriPartial.Path))
             : url.Split('?', '#')[0];
     }
 

@@ -108,6 +108,10 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("access_lost_reason");
 
+                    b.Property<DateTime?>("AccessRetryAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("access_retry_at");
+
                     b.Property<bool>("Paused")
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
