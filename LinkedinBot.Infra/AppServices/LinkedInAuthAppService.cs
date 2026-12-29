@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.Constants;
 using LinkedinBot.Infra.Interfaces.AppServices;
@@ -9,6 +10,8 @@ namespace LinkedinBot.Infra.AppServices;
 
 public class LinkedInAuthAppService : ILinkedInAuthAppService
 {
+    private const string FEED_URL = "https://www.linkedin.com/feed/";
+
     private readonly LinkedInSettings _settings;
     private readonly ILogger<LinkedInAuthAppService> _logger;
 
@@ -17,6 +20,116 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         _settings = settings.Value;
         _logger = logger;
     }
+
+    /// <summary>Cloud login: how long to wait for the form, for the answer after submitting, and between checks.</summary>
+    internal TimeSpan LoginFormTimeout { get; set; } = TimeSpan.FromSeconds(20);
+
+    internal TimeSpan LoginResultTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    internal TimeSpan LoginPollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    public async Task<LinkedInAccess> TryLogInAsync(IPage page, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            var expired = false;
+            try
+            {
+                var response = await page.GotoAsync(FEED_URL, new PageGotoOptions
+                {
+                    WaitUntil = WaitUntilState.DOMContentLoaded,
+                    Timeout = 30000
+                }).WaitAsync(cancellationToken);
+                if (IsUnavailable(response))
+                    return LinkedInAccess.Unconfirmed;
+            }
+            catch (PlaywrightException ex) when (IsRedirectLoop(ex))
+            {
+                // A login cookie LinkedIn no longer accepts can bounce between the feed and the login.
+                expired = true;
+            }
+
+            if (!expired)
+            {
+                var kind = LinkedInPageClassifier.Classify(page.Url);
+                var hasCookie = await HasAuthCookieAsync(page);
+                if (kind == LinkedInPageKind.Feed && hasCookie)
+                    return LinkedInAccess.Confirmed;
+                if (kind == LinkedInPageKind.Verification || kind != LinkedInPageKind.Feed && await IsVerificationPageAsync(page))
+                    return LinkedInAccess.VerificationRequired;
+                if (kind == LinkedInPageKind.Other && hasCookie)
+                    return LinkedInAccess.Unconfirmed;
+            }
+
+            if (string.IsNullOrEmpty(_settings.Email) || string.IsNullOrEmpty(_settings.Password))
+                return LinkedInAccess.SessionExpired;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return await SubmitOnceAsync(page, cancellationToken);
+        }
+        catch (Exception ex) when (ex is TimeoutException or PlaywrightException && !cancellationToken.IsCancellationRequested)
+        {
+            // Only the type: a Playwright message can quote what was typed in the form.
+            _logger.LogWarning("Could not confirm the LinkedIn access ({ExceptionType}).", ex.GetType().Name);
+            return LinkedInAccess.Unconfirmed;
+        }
+    }
+
+    /// <summary>One submit of the stored credentials, never repeated; a verification is never solved.</summary>
+    private async Task<LinkedInAccess> SubmitOnceAsync(IPage page, CancellationToken cancellationToken)
+    {
+        // Only the dead login cookie: the others identify the browser LinkedIn already knows.
+        await page.Context.ClearCookiesAsync(new BrowserContextClearCookiesOptions { Name = Selectors.AuthCookieName });
+
+        try
+        {
+            await SubmitLoginFormAsync(page, quiet: true).WaitAsync(cancellationToken);
+        }
+        catch (InvalidOperationException)
+        {
+            return LinkedInAccess.SessionExpired;
+        }
+
+        var error = page.GetByText(new Regex(Selectors.LoginErrorTextPattern, RegexOptions.IgnoreCase)).First;
+        var deadline = DateTime.UtcNow + LoginResultTimeout;
+        while (true)
+        {
+            var kind = LinkedInPageClassifier.Classify(page.Url);
+            if (kind == LinkedInPageKind.Feed && await HasAuthCookieAsync(page))
+                return LinkedInAccess.Confirmed;
+            if (kind == LinkedInPageKind.Verification)
+                return LinkedInAccess.VerificationRequired;
+            if (kind != LinkedInPageKind.Feed)
+            {
+                if (await error.IsVisibleAsync())
+                    return LinkedInAccess.LoginRefused;
+                if (await IsVerificationPageAsync(page))
+                    return LinkedInAccess.VerificationRequired;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+                break;
+            await Task.Delay(LoginPollInterval, cancellationToken);
+        }
+
+        return Uri.TryCreate(page.Url, UriKind.Absolute, out var uri)
+            && uri.AbsolutePath.StartsWith(Selectors.LoginSubmitPath, StringComparison.OrdinalIgnoreCase)
+                ? LinkedInAccess.LoginRefused
+                : LinkedInAccess.Unconfirmed;
+    }
+
+    private static async Task<bool> HasAuthCookieAsync(IPage page)
+    {
+        var cookies = await page.Context.CookiesAsync([FEED_URL]);
+        return cookies.Any(c => c.Name == Selectors.AuthCookieName);
+    }
+
+    private static bool IsUnavailable(IResponse? response) => response is { Status: 429 or >= 500 };
+
+    private static bool IsRedirectLoop(PlaywrightException ex) =>
+        ex.Message.Contains("ERR_TOO_MANY_REDIRECTS", StringComparison.Ordinal)
+        || ex.Message.Contains("NS_ERROR_REDIRECT_LOOP", StringComparison.Ordinal);
 
     public async Task EnsureLoggedInAsync(IPage page)
     {
@@ -168,7 +281,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
                 await SaveDebugScreenshotAsync(page, "login-code-rejected");
                 if (!await IsVerificationPageAsync(page))
                     throw new InvalidOperationException(
-                        $"Login failed after the verification code. Current page: {UrlWithoutQuery(page.Url)}");
+                        $"Login failed after the verification code. Current page: {LogSafe.UrlWithoutQuery(page.Url)}");
 
                 ConsoleLineReader.Tell("O LinkedIn não aceitou o código. Confira o e-mail mais recente e digite de novo.");
                 _logger.LogWarning("Verification code was not accepted. Asking again.");
@@ -180,12 +293,18 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
             $"Login failed: no valid verification code within {_settings.VerificationCodeTimeoutMinutes} minutes.");
     }
 
-    private async Task SubmitLoginFormAsync(IPage page)
+    /// <param name="quiet">
+    /// Cloud login: no screenshots (the page belongs to the user), a 429/5xx answer is a <see cref="PlaywrightException"/>
+    /// and a form that never shows up is an <see cref="InvalidOperationException"/>.
+    /// </param>
+    private async Task SubmitLoginFormAsync(IPage page, bool quiet = false)
     {
-        await page.GotoAsync("https://www.linkedin.com/login", new PageGotoOptions
+        var response = await page.GotoAsync("https://www.linkedin.com/login", new PageGotoOptions
         {
             WaitUntil = WaitUntilState.DOMContentLoaded
         });
+        if (quiet && IsUnavailable(response))
+            throw new PlaywrightException("LinkedIn is unavailable.");
 
         // Some login variants do not use autocomplete='username': also match by type/name and by the field label.
         var emailInput = page.Locator(Selectors.LoginEmailInput)
@@ -195,12 +314,20 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         var passwordInput = page.Locator(Selectors.LoginPasswordInput).First;
 
         // The new login page is rendered client-side: wait for the form instead of checking it once.
-        await passwordInput.WaitForAsync(new LocatorWaitForOptions { Timeout = 20000 });
+        try
+        {
+            await passwordInput.WaitForAsync(new LocatorWaitForOptions { Timeout = (float)LoginFormTimeout.TotalMilliseconds });
+        }
+        catch (TimeoutException) when (quiet)
+        {
+            throw new InvalidOperationException("Login failed: the login form did not show up.");
+        }
 
-        if (!await IsVisibleWithinAsync(emailInput, 5000))
+        if (!await IsVisibleWithinAsync(emailInput, quiet ? (int)LoginFormTimeout.TotalMilliseconds : 5000))
         {
             await LogVisibleInputsAsync(page);
-            await SaveDebugScreenshotAsync(page, "login-no-email-field");
+            if (!quiet)
+                await SaveDebugScreenshotAsync(page, "login-no-email-field");
             throw new InvalidOperationException(
                 "Login failed: the e-mail field was not found on the login page. Not submitting the form.");
         }
@@ -212,7 +339,8 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
 
         if (string.IsNullOrEmpty(await emailInput.InputValueAsync()))
         {
-            await SaveDebugScreenshotAsync(page, "login-email-not-filled");
+            if (!quiet)
+                await SaveDebugScreenshotAsync(page, "login-email-not-filled");
             throw new InvalidOperationException(
                 "Login failed: the e-mail field is still empty after filling it. Not submitting the form.");
         }
@@ -252,7 +380,7 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not list the login page inputs.");
+            _logger.LogWarning(LogSafe.Of(ex), "Could not list the login page inputs.");
         }
     }
 
@@ -263,25 +391,11 @@ public class LinkedInAuthAppService : ILinkedInAuthAppService
             var screenshotPath = Path.GetFullPath(Path.Combine("debug", $"{name}-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
             Directory.CreateDirectory(Path.GetDirectoryName(screenshotPath)!);
             await page.ScreenshotAsync(new PageScreenshotOptions { Path = screenshotPath, FullPage = true });
-            _logger.LogWarning("Login screenshot saved: {Screenshot} | URL: {Url}", screenshotPath, UrlWithoutQuery(page.Url));
+            _logger.LogWarning("Login screenshot saved: {Screenshot} | URL: {Url}", screenshotPath, LogSafe.UrlWithoutQuery(page.Url));
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not save login screenshot.");
+            _logger.LogWarning(LogSafe.Of(ex), "Could not save login screenshot.");
         }
-    }
-
-    /// <summary>
-    /// Page URL without query string or fragment: LinkedIn puts challenge identifiers there
-    /// (constitution, Principle V).
-    /// </summary>
-    private static string UrlWithoutQuery(string? url)
-    {
-        if (string.IsNullOrEmpty(url))
-            return string.Empty;
-
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            ? uri.GetLeftPart(UriPartial.Path)
-            : url.Split('?', '#')[0];
     }
 }

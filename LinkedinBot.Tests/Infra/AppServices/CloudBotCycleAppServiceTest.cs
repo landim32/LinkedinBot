@@ -28,8 +28,8 @@ public class CloudBotCycleAppServiceTest
     private readonly Mock<IJobAnalyzerService> _analyzer = new();
     private readonly InMemoryUserJobRepository _jobs = new();
     private readonly Mock<IPage> _page = new();
+    private readonly Mock<IBrowserContext> _context = new();
     private readonly SearchPreference _searchPreference = new() { SearchPreferenceId = 7, UserId = 5, CompatibilityThreshold = 0.75 };
-    private LinkedInCredentials? _credentials;
     private int _maxApplications = 10;
 
     public CloudBotCycleAppServiceTest()
@@ -37,7 +37,14 @@ public class CloudBotCycleAppServiceTest
         _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/feed/");
         _page.Setup(p => p.GotoAsync(It.IsAny<string>(), It.IsAny<PageGotoOptions?>())).ReturnsAsync((IResponse?)null);
         _search.Setup(s => s.CollectJobsAsync(_page.Object)).ReturnsAsync([]);
+        _context.Setup(c => c.CookiesAsync(It.IsAny<IEnumerable<string>?>()))
+            .ReturnsAsync([new BrowserContextCookiesResult { Name = "li_at", Value = "x" }]);
+        _page.SetupGet(p => p.Context).Returns(_context.Object);
+        _auth.Setup(a => a.TryLogInAsync(_page.Object, It.IsAny<CancellationToken>())).ReturnsAsync(LinkedInAccess.Confirmed);
     }
+
+    /// <summary>LinkedIn ends the session: the page is now the login.</summary>
+    private void LogOut() => _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/login");
 
     /// <summary>The cycle as resolved in a run scope: the run context configured with the user's settings.</summary>
     private CloudBotCycleAppService CreateSut(IJobTrackingService? tracking = null, ILogger<CloudBotCycleAppService>? logger = null,
@@ -46,7 +53,7 @@ public class CloudBotCycleAppServiceTest
         if (run is null)
         {
             run = new CloudRunContext();
-            run.Configure(_searchPreference, "# CV", _credentials, null, new CloudBrowserSettings { MaxApplicationsPerRun = _maxApplications });
+            run.Configure(_searchPreference, "# CV", null, null, new CloudBrowserSettings { MaxApplicationsPerRun = _maxApplications });
         }
         return new CloudBotCycleAppService(_auth.Object, _search.Object, _apply.Object, _applyUrls.Object,
             _analyzer.Object,
@@ -69,48 +76,180 @@ public class CloudBotCycleAppServiceTest
 
     private UserJob Stored(JobListing listing) => _jobs.Jobs.Single(j => j.JobUrl == listing.JobUrl);
 
-    [Fact]
-    public async Task RunAsync_ShouldSkip_WhenTheStoredSessionIsNotLoggedIn_AndThereAreNoCredentials()
+    [Theory]
+    [InlineData(LinkedInAccess.SessionExpired)]
+    [InlineData(LinkedInAccess.VerificationRequired)]
+    [InlineData(LinkedInAccess.LoginRefused)]
+    [InlineData(LinkedInAccess.Unconfirmed)]
+    public async Task RunAsync_ShouldReportTheLostAccess_AndNotSearch_WhenTheLoginDoesNotReachTheFeed(LinkedInAccess access)
     {
         // Arrange
-        _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/login");
+        _auth.Setup(a => a.TryLogInAsync(_page.Object, It.IsAny<CancellationToken>())).ReturnsAsync(access);
 
         // Act
         var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
 
         // Assert
-        Assert.Equal(BotRun.REASON_LINKEDIN_LOGIN_FAILED, result.SkipReason);
+        Assert.Equal(access, result.LostAccess);
         _search.Verify(s => s.CollectJobsAsync(It.IsAny<IPage>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldLogInOncePerRun_WithoutTheLocalBotsLogin()
+    {
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Null(result.LostAccess);
+        _auth.Verify(a => a.TryLogInAsync(_page.Object, It.IsAny<CancellationToken>()), Times.Once);
         _auth.Verify(a => a.EnsureLoggedInAsync(It.IsAny<IPage>()), Times.Never);
     }
 
-    [Fact]
-    public async Task RunAsync_ShouldLogInWithTheLocalFlow_WhenTheUserHasCredentials()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_ShouldStopBeforeTrackingTheJobs_WhenLoggedOutDuringTheSearch(bool searchFails)
     {
         // Arrange
-        _credentials = new LinkedInCredentials("a@b.com", "pw");
+        var setup = _search.Setup(s => s.CollectJobsAsync(_page.Object)).Callback(LogOut);
+        if (searchFails)
+            setup.ThrowsAsync(new PlaywrightException(SECRET_DETAIL));
+        else
+            setup.ReturnsAsync([Job(1)]);
 
         // Act
         var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
 
         // Assert
-        Assert.Null(result.SkipReason);
-        _auth.Verify(a => a.EnsureLoggedInAsync(_page.Object), Times.Once);
+        Assert.Equal(LinkedInAccess.SessionExpired, result.LostAccess);
+        Assert.Empty(_jobs.Jobs);
     }
 
     [Fact]
-    public async Task RunAsync_ShouldSkip_WhenTheLoginFails()
+    public async Task RunAsync_ShouldReportAnExpiredSession_WhenTheLoginCookieIsGone()
     {
         // Arrange
-        _credentials = new LinkedInCredentials("a@b.com", "pw");
-        _auth.Setup(a => a.EnsureLoggedInAsync(_page.Object)).ThrowsAsync(new InvalidOperationException(SECRET_DETAIL));
+        _context.Setup(c => c.CookiesAsync(It.IsAny<IEnumerable<string>?>())).ReturnsAsync([]);
 
         // Act
         var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
 
         // Assert
-        Assert.Equal(BotRun.REASON_LINKEDIN_LOGIN_FAILED, result.SkipReason);
-        _search.Verify(s => s.CollectJobsAsync(It.IsAny<IPage>()), Times.Never);
+        Assert.Equal(LinkedInAccess.SessionExpired, result.LostAccess);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotCountAnAttempt_WhenLoggedOutBeforeAnUnknownKindIsRecorded()
+    {
+        // Arrange
+        var job = UnknownJob(1);
+        Found(job);
+        _analyzer.Setup(a => a.EvaluateJobAsync(job, 0.75)).Callback(LogOut)
+            .ReturnsAsync((true, new CompatibilityResult { IsCompatible = true, ConfidenceScore = 0.8 }));
+
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(result.LostAccess);
+        Assert.Equal(JobStatus.Analyzed, Stored(job).Status);
+        Assert.Equal(0, Stored(job).ProcessingAttempts);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotApply_WhenOpeningTheJobEndsAtTheLogin()
+    {
+        // Arrange
+        var job = Job(1);
+        Found(job);
+        Analyzed(job, true);
+        _page.Setup(p => p.GotoAsync(job.JobUrl, It.IsAny<PageGotoOptions?>())).Callback(LogOut).ReturnsAsync((IResponse?)null);
+
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(result.LostAccess);
+        Assert.Equal(JobStatus.AutoApply, Stored(job).Status);
+        _apply.Verify(a => a.TryApplyAsync(It.IsAny<IPage>(), It.IsAny<JobListing>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(EasyApplyOutcome.Applied, JobStatus.Applied)]
+    [InlineData(EasyApplyOutcome.SubmissionUnconfirmed, JobStatus.ManualPending)]
+    [InlineData(EasyApplyOutcome.UnrecognizedStep, JobStatus.AutoApply)]
+    public async Task RunAsync_ShouldKeepASentApplication_ButRecordNothingElse_WhenLoggedOutWhileApplying(
+        EasyApplyOutcome outcome, JobStatus expected)
+    {
+        // Arrange
+        var job = Job(1);
+        var next = Job(2);
+        Found(job, next);
+        Analyzed(job, true);
+        _apply.Setup(a => a.TryApplyAsync(_page.Object, job)).Callback(LogOut).ReturnsAsync(new EasyApplyResult(outcome) { Step = 2 });
+
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(result.LostAccess);
+        Assert.Equal(expected, Stored(job).Status);
+        Assert.Equal(0, Stored(job).ProcessingAttempts);
+        Assert.Equal(JobStatus.Found, Stored(next).Status);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotCountAnAttempt_WhenTheJobFailsBecauseOfTheLogout()
+    {
+        // Arrange
+        var job = Job(1);
+        Found(job);
+        Analyzed(job, true);
+        _page.Setup(p => p.GotoAsync(job.JobUrl, It.IsAny<PageGotoOptions?>())).Callback(LogOut)
+            .ThrowsAsync(new PlaywrightException(SECRET_DETAIL));
+
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(result.LostAccess);
+        Assert.Equal(0, Stored(job).ProcessingAttempts);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotRouteAnExternalJob_WhenLoggedOutReadingItsAddress()
+    {
+        // Arrange
+        var job = Job(1, easyApply: false);
+        Found(job);
+        Analyzed(job, true);
+        _applyUrls.Setup(a => a.GetApplyUrlAsync(_page.Object, job, It.IsAny<CancellationToken>()))
+            .Callback(LogOut).ReturnsAsync((string?)null);
+
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(result.LostAccess);
+        Assert.Equal(JobStatus.Analyzed, Stored(job).Status);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldStopTheRun_WhenLoggedOutInTheSecondSearch()
+    {
+        // Arrange
+        Found();
+        _search.Setup(s => s.CollectAllKindsAsync(_page.Object, It.IsAny<int>(), It.IsAny<Func<string, Task<bool>>>(), It.IsAny<Func<bool>>(),
+                It.IsAny<CancellationToken>()))
+            .Callback(LogOut)
+            .Throws(new PlaywrightException(SECRET_DETAIL));
+
+        // Act
+        var result = await CreateSut().RunAsync(_page.Object, _searchPreference, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(LinkedInAccess.SessionExpired, result.LostAccess);
     }
 
     [Fact]
@@ -579,15 +718,6 @@ public class CloudBotCycleAppServiceTest
             .Returns((UserJob job) => real.RecordErrorAsync(job));
         return tracking.Object;
     }
-
-    [Theory]
-    [InlineData("https://www.linkedin.com/feed/", true)]
-    [InlineData("https://linkedin.com/feed", true)]
-    [InlineData("https://www.linkedin.com/login", false)]
-    [InlineData("https://evil.example/feed/?linkedin.com", false)]
-    [InlineData("not a url", false)]
-    public void IsFeed_ShouldOnlyAcceptTheLinkedInFeed(string url, bool expected) =>
-        Assert.Equal(expected, CloudBotCycleAppService.IsFeed(url));
 
     [Theory]
     [InlineData("https://example.com/apply")]

@@ -1,3 +1,4 @@
+using LinkedinBot.DTO.Models;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services;
@@ -196,5 +197,48 @@ public class BotServiceTest
 
         // Assert
         Assert.IsType<ConflictException>(exception);
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_ShouldShowTheLostAccess_ApartFromTheUsersPause()
+    {
+        var detected = new DateTime(2026, 12, 28, 17, 42, 10);
+        _states.Setup(r => r.GetAsync()).ReturnsAsync(new BotState
+        {
+            AccessLostAt = detected, AccessLostReason = LinkedInAccess.VerificationRequired
+        });
+
+        var status = await _sut.GetStatusAsync();
+
+        Assert.False(status.Paused);
+        Assert.Equal("VerificationRequired", status.AccessLost!.Reason);
+        Assert.Equal(detected, status.AccessLost.DetectedAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResumeAsync_ShouldClearTheLostAccess_WithOrWithoutAUserPause(bool paused)
+    {
+        _states.Setup(r => r.GetAsync())
+            .ReturnsAsync(new BotState { Paused = paused, AccessLostAt = DateTime.UtcNow, AccessLostReason = LinkedInAccess.SessionExpired });
+
+        await _sut.ResumeAsync();
+
+        _states.Verify(r => r.ClearAccessLostAsync(It.IsAny<DateTime>()), Times.Once);
+        _states.Verify(r => r.UpdateAsync(It.IsAny<BotState>()), paused ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task PauseAsync_ShouldNotTouchTheLostAccess()
+    {
+        var state = new BotState { AccessLostAt = DateTime.UtcNow, AccessLostReason = LinkedInAccess.SessionExpired };
+        _states.Setup(r => r.GetAsync()).ReturnsAsync(state);
+
+        var status = await _sut.PauseAsync();
+
+        Assert.True(status.Paused);
+        Assert.NotNull(status.AccessLost);
+        _states.Verify(r => r.ClearAccessLostAsync(It.IsAny<DateTime>()), Times.Never);
     }
 }

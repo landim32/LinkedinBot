@@ -55,9 +55,16 @@ public class BotRunService : IBotRunService
             return;
         }
 
-        if ((await _states.GetAsync())?.Paused == true)
+        var state = await _states.GetAsync();
+        if (state?.Paused == true)
         {
             await FinishAsync(run, BotRunStatus.Skipped, BotRun.REASON_PAUSED);
+            return;
+        }
+
+        if (state?.AccessLostReason is { } lost)
+        {
+            await FinishAsync(run, BotRunStatus.Skipped, LinkedInAccessService.ReasonOf(lost));
             return;
         }
 

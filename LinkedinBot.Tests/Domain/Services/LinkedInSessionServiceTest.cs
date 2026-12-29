@@ -20,6 +20,7 @@ public class LinkedInSessionServiceTest
     private const long USER_ID = 5;
     private static readonly long FUTURE = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
 
+    private readonly Mock<IBotStateRepository> _botStates = new();
     private readonly Mock<ILinkedInSessionRepository> _repository = new();
     private readonly UserDataProtector _protector = new(new EphemeralDataProtectionProvider());
     private readonly CurrentUserContext _currentUser = new();
@@ -40,7 +41,7 @@ public class LinkedInSessionServiceTest
 
     private LinkedInSessionService CreateSut(IUserDataProtector? protector = null, ICurrentUserAccessor? currentUser = null) => new(
         _repository.Object, protector ?? _protector, currentUser ?? _currentUser, new LinkedInCredentialsInfoValidator(),
-        NullLogger<LinkedInSessionService>.Instance);
+        _botStates.Object, NullLogger<LinkedInSessionService>.Instance);
 
     private static MemoryStream Body(string json) => new(Encoding.UTF8.GetBytes(json));
 
@@ -457,7 +458,7 @@ public class LinkedInSessionServiceTest
         StoredWithCredentials("maria@example.com");
         RepositoryAnswersTryUpdate(kept);
         var logger = new CapturingLogger<LinkedInSessionService>();
-        var sut = new LinkedInSessionService(_repository.Object, _protector, _currentUser, new LinkedInCredentialsInfoValidator(), logger);
+        var sut = new LinkedInSessionService(_repository.Object, _protector, _currentUser, new LinkedInCredentialsInfoValidator(), _botStates.Object, logger);
 
         // Act
         await sut.TryRefreshStorageStateAsync(RUN_VERSION, Body(StorageState()));
@@ -523,5 +524,43 @@ public class LinkedInSessionServiceTest
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Saving_ShouldEndTheStopForLostAccess_OnlyAfterTheSessionIsSaved(bool credentials)
+    {
+        // Arrange
+        var order = new List<string>();
+        _repository.Setup(r => r.InsertAsync(It.IsAny<LinkedInSession>()))
+            .Callback<LinkedInSession>(s => { _stored = s; order.Add("save"); }).Returns(Task.CompletedTask);
+        _botStates.Setup(s => s.ClearAccessLostAsync(It.IsAny<DateTime>()))
+            .Callback(() => order.Add("clear")).Returns(Task.CompletedTask);
+
+        // Act
+        if (credentials)
+            await CreateSut().SaveCredentialsAsync(new LinkedInCredentialsInfo { Email = "maria@example.com", Password = "s3cret" });
+        else
+            await CreateSut().SaveStorageStateAsync(Body(StorageState()));
+
+        // Assert
+        Assert.Equal(["save", "clear"], order);
+    }
+
+    [Fact]
+    public async Task InvalidInput_CookieRefreshAndDeletions_ShouldKeepTheStop()
+    {
+        StoredWithCredentials();
+        RepositoryAnswersTryUpdate(true);
+        var sut = CreateSut();
+
+        await Record.ExceptionAsync(() => sut.SaveStorageStateAsync(Body("{}")));
+        await Record.ExceptionAsync(() => sut.SaveCredentialsAsync(new LinkedInCredentialsInfo()));
+        await sut.TryRefreshStorageStateAsync(RUN_VERSION, Body(StorageState()));
+        await sut.DeleteCredentialsAsync();
+        await sut.DeleteAsync();
+
+        _botStates.Verify(s => s.ClearAccessLostAsync(It.IsAny<DateTime>()), Times.Never);
     }
 }

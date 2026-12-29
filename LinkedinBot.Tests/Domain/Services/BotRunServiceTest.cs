@@ -94,6 +94,25 @@ public class BotRunServiceTest
         _runner.Verify(r => r.RunAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(LinkedInAccess.SessionExpired, BotRun.REASON_SESSION_EXPIRED)]
+    [InlineData(LinkedInAccess.VerificationRequired, BotRun.REASON_VERIFICATION_REQUIRED)]
+    [InlineData(LinkedInAccess.LoginRefused, BotRun.REASON_LOGIN_REFUSED)]
+    [InlineData(LinkedInAccess.Unconfirmed, BotRun.REASON_ACCESS_UNCONFIRMED_PAUSED)]
+    public async Task ExecuteAsync_ShouldSkip_WithoutRunning_WhenTheAccessWasLost(LinkedInAccess lost, string reason)
+    {
+        // Arrange
+        _states.Setup(r => r.GetAsync()).ReturnsAsync(new BotState { AccessLostAt = DateTime.UtcNow, AccessLostReason = lost });
+
+        // Act
+        await _sut.ExecuteAsync(1, attempt: 1, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(BotRunStatus.Skipped, _run.Status);
+        Assert.Equal(reason, _run.Reason);
+        _runner.Verify(r => r.RunAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task ExecuteAsync_ShouldSkip_WhenTheUserPausedTheBot()
     {

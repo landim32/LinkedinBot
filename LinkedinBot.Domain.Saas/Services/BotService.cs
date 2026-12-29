@@ -42,16 +42,29 @@ public class BotService : IBotService
         {
             Paused = state?.Paused ?? false,
             PausedAt = state?.PausedAt,
+            AccessLost = state is { AccessLostAt: { } lostAt, AccessLostReason: { } reason }
+                ? new AccessLostInfo { Reason = reason.ToString(), DetectedAt = lostAt }
+                : null,
             Searches = searches.Select(ToInfo).ToList(),
             RecentRuns = runs.Select(ToInfo).ToList()
         };
     }
 
-    public Task<BotStatusInfo> PauseAsync() => SetPausedAsync(true);
+    public async Task<BotStatusInfo> PauseAsync()
+    {
+        await SetPausedAsync(true);
+        return await GetStatusAsync();
+    }
 
-    public Task<BotStatusInfo> ResumeAsync() => SetPausedAsync(false);
+    /// <summary>Ends both the user's pause and the stop for a lost LinkedIn access: the next run checks it again.</summary>
+    public async Task<BotStatusInfo> ResumeAsync()
+    {
+        await SetPausedAsync(false);
+        await _states.ClearAccessLostAsync(DateTime.UtcNow.TruncateToMicroseconds());
+        return await GetStatusAsync();
+    }
 
-    private async Task<BotStatusInfo> SetPausedAsync(bool paused)
+    private async Task SetPausedAsync(bool paused)
     {
         // Truncated to Postgres precision so the first (in-memory) response equals the later (database) ones.
         var now = DateTime.UtcNow.TruncateToMicroseconds();
@@ -75,8 +88,6 @@ public class BotService : IBotService
             await _states.UpdateAsync(state);
             Log(state, paused);
         }
-
-        return await GetStatusAsync();
     }
 
     private void Log(BotState state, bool paused) =>

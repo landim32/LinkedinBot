@@ -18,7 +18,7 @@ public class BotController : LinkedinBotControllerBase
 
     public BotController(IBotService service) => _service = service;
 
-    /// <summary>Pause switch, the next run of each search and the latest runs (most recent first).</summary>
+    /// <summary>Pause switch, lost LinkedIn access, the next run of each search and the latest runs (most recent first).</summary>
     [HttpGet]
     [ProducesResponseType<BotStatusInfo>(StatusCodes.Status200OK)]
     public Task<IActionResult> GetStatus() =>
@@ -30,7 +30,10 @@ public class BotController : LinkedinBotControllerBase
     public Task<IActionResult> Pause() =>
         Execute(async () => Ok(await _service.PauseAsync()));
 
-    /// <summary>Resumes the bot: due searches are queued again by the next dispatch (within a minute).</summary>
+    /// <summary>
+    /// Resumes the bot, also after a lost LinkedIn access (the next run checks it again): due searches are queued
+    /// again by the next dispatch (within a minute).
+    /// </summary>
     [HttpPost("resume")]
     [ProducesResponseType<BotStatusInfo>(StatusCodes.Status200OK)]
     public Task<IActionResult> Resume() =>

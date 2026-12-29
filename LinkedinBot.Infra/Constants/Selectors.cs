@@ -12,6 +12,17 @@ public static class Selectors
     public const string LoginSubmitButton = "button[type='submit']:visible";
     public const string LoginSubmitButtonText = "Entrar";
 
+    // Where LinkedIn sends a browser that is not logged in (LinkedInPageClassifier): path prefixes.
+    public const string FeedPath = "/feed";
+    public static readonly string[] LoginPaths = ["/login", "/uas/login", "/authwall", "/signup", "/checkpoint/lg"];
+    // Any other /checkpoint page is a security verification.
+    public const string CheckpointPath = "/checkpoint";
+    // Posting the login form lands here when the credentials are refused.
+    public const string LoginSubmitPath = "/checkpoint/lg/login-submit";
+    public const string LoginErrorTextPattern =
+        "Senha incorreta|Essa não é a senha correta|E-mail ou senha incorretos|Não encontramos uma conta|Não reconhecemos";
+    public const string AuthCookieName = "li_at";
+
     // E-mail verification page ("Enviamos um código para seu e-mail")
     public const string VerificationPagePattern =
         "Enviamos um código|código de verificação|Insira o código";

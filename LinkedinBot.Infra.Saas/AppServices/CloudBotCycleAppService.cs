@@ -2,6 +2,7 @@ using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.Domain.Services.Interfaces;
 using LinkedinBot.DTO.Models;
+using LinkedinBot.Infra.AppServices;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Playwright;
@@ -29,6 +30,9 @@ public class CloudBotCycleAppService
     private readonly IJobTrackingService _tracking;
     private readonly CloudRunContext _run;
     private readonly ILogger<CloudBotCycleAppService> _logger;
+
+    /// <summary>Set once the access is confirmed.</summary>
+    private AccessWatch? _watch;
 
     /// <summary>Pause between jobs (anti-automation pacing); tests set it to zero.</summary>
     internal Func<int, int, TimeSpan> Pause { get; set; } = (min, max) => TimeSpan.FromMilliseconds(Random.Shared.Next(min, max));
@@ -67,11 +71,45 @@ public class CloudBotCycleAppService
     /// </summary>
     public async Task<CloudBotRunResult> RunAsync(IPage page, SearchPreference search, CancellationToken cancellationToken)
     {
-        if (!await IsLoggedInAsync(page, cancellationToken))
-            return CloudBotRunResult.Skip(BotRun.REASON_LINKEDIN_LOGIN_FAILED);
-
-        var allJobs = await _search.CollectJobsAsync(page);
+        var access = await _auth.TryLogInAsync(page, cancellationToken);
+        // A context closed during the login is a cancellation, not a lost access.
         cancellationToken.ThrowIfCancellationRequested();
+        if (access != LinkedInAccess.Confirmed)
+            return CloudBotRunResult.Lost(access);
+        _run.AccessConfirmed = true;
+
+        using var watch = new AccessWatch(page);
+        _watch = watch;
+        try
+        {
+            return await RunLoggedInAsync(page, search, cancellationToken);
+        }
+        catch (LinkedInAccessLostException ex)
+        {
+            return CloudBotRunResult.Lost(ex.Access);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Closing the page of a logged-out run fails whatever was waiting on it.
+            if (await watch.CheckAsync() is { } lost)
+                return CloudBotRunResult.Lost(lost);
+            throw;
+        }
+    }
+
+    /// <summary>Stops the cycle when LinkedIn logged it out.</summary>
+    private async Task ThrowIfAccessLostAsync(CancellationToken cancellationToken)
+    {
+        var lost = await _watch!.CheckAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (lost is { } access)
+            throw new LinkedInAccessLostException(access);
+    }
+
+    private async Task<CloudBotRunResult> RunLoggedInAsync(IPage page, SearchPreference search, CancellationToken cancellationToken)
+    {
+        var allJobs = await _search.CollectJobsAsync(page);
+        await ThrowIfAccessLostAsync(cancellationToken);
 
         // Every collected job is tracked (Found). Jobs left half-way by an earlier run (Found, Analyzed, AutoApply)
         // continue where they stopped; the others are finished or wait for the user (ManualPending).
@@ -115,11 +153,14 @@ public class CloudBotCycleAppService
             // A bug, not a failure of the job: it keeps its status and attempts (#48).
             _logger.LogError(ex, "Invalid status change of job {UserJobId}: {From} → {To}.", ex.UserJobId, ex.From, ex.To);
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+            && ex is not OperationCanceledException and not LinkedInAccessLostException)
         {
+            // A logged-out run is not an error of the job: no attempt is counted.
+            await ThrowIfAccessLostAsync(cancellationToken);
             // One bad job must not fail the whole run (same as the local Worker). The detail stays in the log;
             // the job is retried by a later run and only fails after UserJob.MAX_PROCESSING_ATTEMPTS.
-            _logger.LogError(ex, "Error processing job {UserJobId}.", job.UserJobId);
+            _logger.LogError(LogSafe.Of(ex), "Error processing job {UserJobId}.", job.UserJobId);
             await RecordErrorAsync(job);
         }
 
@@ -160,6 +201,7 @@ public class CloudBotCycleAppService
                 if (newJobs >= _run.MaxExternalJobs)
                     break;
             }
+            await ThrowIfAccessLostAsync(cancellationToken);
 
             _logger.LogInformation("Search {SearchId}: {Count} external job(s) to process, {New} new.",
                 search.SearchPreferenceId, collected.Count, newJobs);
@@ -169,13 +211,17 @@ public class CloudBotCycleAppService
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!_run.HasTimeForExternalJobs)
                     break;
+                await ThrowIfAccessLostAsync(cancellationToken);
 
                 if (JobStatusFlow.NeedsBot(job.Status))
                     await TryProcessJobAsync(page, listing, job, search, cancellationToken);
             }
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+            && ex is not OperationCanceledException and not LinkedInAccessLostException)
         {
+            // The only failure of this search that ends the run: being logged out.
+            await ThrowIfAccessLostAsync(cancellationToken);
             // The applications of this run are done: it still ends as completed.
             _logger.LogWarning("The search for external jobs failed ({ExceptionType}).", ex.GetType().Name);
         }
@@ -198,6 +244,8 @@ public class CloudBotCycleAppService
             var decision = _routing.Decide(listing, job);
             if (decision.Action == CloudJobAction.Retry)
             {
+                // A logged-out page shows no apply button.
+                await ThrowIfAccessLostAsync(cancellationToken);
                 await _tracking.RecordUnknownApplyKindAsync(job);
                 return false;
             }
@@ -205,8 +253,8 @@ public class CloudBotCycleAppService
             if (decision.Action == CloudJobAction.Skip)
             {
                 var url = await _applyUrls.GetApplyUrlAsync(page, listing, cancellationToken);
-                // Cancelled: the job keeps its status and the next run reads the address again.
-                cancellationToken.ThrowIfCancellationRequested();
+                // Cancelled or logged out: the job keeps its status and the next run reads the address again.
+                await ThrowIfAccessLostAsync(cancellationToken);
                 decision = decision with { ExternalApplyUrl = url };
             }
 
@@ -221,6 +269,7 @@ public class CloudBotCycleAppService
 
         await page.GotoAsync(listing.JobUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await Task.Delay(Pause(2000, 4000), cancellationToken);
+        await ThrowIfAccessLostAsync(cancellationToken);
 
         // Nobody is watching in the cloud: the result tells what happened and the job waits for the user if needed.
         var result = await _apply.TryApplyAsync(page, listing);
@@ -233,12 +282,13 @@ public class CloudBotCycleAppService
             // A sent (or maybe sent) application cannot be taken back: save it before honoring a cancellation, or the
             // next run would apply again (#47).
             await RecordApplicationWithRetryAsync(job, result);
-            cancellationToken.ThrowIfCancellationRequested();
+            await ThrowIfAccessLostAsync(cancellationToken);
         }
         else
         {
             // A context closed in the middle of the form: leave the job in AutoApply for the next run.
-            cancellationToken.ThrowIfCancellationRequested();
+            // The same when LinkedIn logged the run out in the middle of the form.
+            await ThrowIfAccessLostAsync(cancellationToken);
             await _tracking.RecordApplicationAsync(job, result);
         }
 
@@ -286,38 +336,4 @@ public class CloudBotCycleAppService
             _logger.LogError(ex, "Could not record the error of job {UserJobId}.", job.UserJobId);
         }
     }
-
-    private async Task<bool> IsLoggedInAsync(IPage page, CancellationToken cancellationToken)
-    {
-        if (_run.HasCredentials)
-        {
-            try
-            {
-                // The local bot's login flow, with the user's credentials (never logged).
-                await _auth.EnsureLoggedInAsync(page);
-                return true;
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested
-                && ex is InvalidOperationException or TimeoutException or PlaywrightException)
-            {
-                // Usually a security verification nobody can complete in the cloud: retrying would not help.
-                _logger.LogWarning("LinkedIn login failed for the run's user ({ExceptionType}).", ex.GetType().Name);
-                return false;
-            }
-        }
-
-        // Storage state only: no password to log in with, so just check that the session reaches the feed.
-        await page.GotoAsync(FEED_URL, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        if (IsFeed(page.Url))
-            return true;
-
-        _logger.LogWarning("The stored LinkedIn session is no longer logged in and there are no stored credentials.");
-        return false;
-    }
-
-    internal static bool IsFeed(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && (uri.Host.Equals("linkedin.com", StringComparison.OrdinalIgnoreCase)
-            || uri.Host.EndsWith(".linkedin.com", StringComparison.OrdinalIgnoreCase))
-        && uri.AbsolutePath.StartsWith("/feed", StringComparison.OrdinalIgnoreCase);
 }

@@ -1,6 +1,11 @@
+using LinkedinBot.DTO.Models;
+
 namespace LinkedinBot.Domain.Saas.Models;
 
-/// <summary>SaaS: the user's cloud bot switch, paused/resumed from the panel (table saas.bot_states). No row = running.</summary>
+/// <summary>
+/// SaaS: the user's cloud bot switch (table saas.bot_states). No row = running. <see cref="Paused"/> is only the user's
+/// own pause; a lost LinkedIn access is kept apart (<see cref="AccessLostAt"/>), so neither erases the other.
+/// </summary>
 public class BotState
 {
     public long BotStateId { get; set; }
@@ -8,4 +13,16 @@ public class BotState
     public bool Paused { get; set; }
     public DateTime? PausedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
+
+    /// <summary>Set = stopped because the LinkedIn access was lost.</summary>
+    public DateTime? AccessLostAt { get; set; }
+
+    /// <summary>Set together with <see cref="AccessLostAt"/>.</summary>
+    public LinkedInAccess? AccessLostReason { get; set; }
+
+    /// <summary>Runs in a row whose access could not be confirmed.</summary>
+    public int UnconfirmedRuns { get; set; }
+
+
+    public bool IsStopped => Paused || AccessLostAt != null;
 }

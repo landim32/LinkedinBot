@@ -1,3 +1,4 @@
+using Moq;
 using LinkedinBot.DTO.Models;
 using LinkedinBot.Infra.AppServices;
 using LinkedinBot.Tests.Helpers;
@@ -11,7 +12,7 @@ public class LinkedInSearchAppServiceTest
 {
     private static LinkedInSearchAppService CreateSut(bool easyApply = true, int maxApplications = 10) =>
         new(Options.Create(new JobSearchSettings { Keywords = "dev", EasyApply = easyApply, MaxApplicationsPerRun = maxApplications }),
-            NullLogger<LinkedInSearchAppService>.Instance)
+            Options.Create(new BrowserSettings()), NullLogger<LinkedInSearchAppService>.Instance)
         {
             Pause = _ => Task.CompletedTask
         };
@@ -131,5 +132,29 @@ public class LinkedInSearchAppServiceTest
 
         Assert.Empty(jobs);
         Assert.Equal(before, Files());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CollectJobsAsync_ShouldSaveTheEmptyPage_OnlyWithDiagnosticsOn_AndLogTheAddressWithoutQuery(bool save)
+    {
+        // Arrange: a search page without job cards
+        var page = new Mock<IPage>();
+        page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/jobs/search/?keywords=SECRET");
+        page.Setup(p => p.WaitForSelectorAsync(It.IsAny<string>(), It.IsAny<PageWaitForSelectorOptions?>()))
+            .ThrowsAsync(new TimeoutException());
+        var logger = new ListLogger<LinkedInSearchAppService>();
+        var sut = new LinkedInSearchAppService(Options.Create(new JobSearchSettings { Keywords = "dev" }),
+            Options.Create(new BrowserSettings { SaveDiagnostics = save }), logger) { Pause = _ => Task.CompletedTask };
+
+        // Act
+        var jobs = await sut.CollectJobsAsync(page.Object);
+
+        // Assert
+        Assert.Empty(jobs);
+        page.Verify(p => p.ContentAsync(), save ? Times.Once() : Times.Never());
+        page.Verify(p => p.ScreenshotAsync(It.IsAny<PageScreenshotOptions?>()), save ? Times.Once() : Times.Never());
+        Assert.DoesNotContain("SECRET", logger.Lines.Last());
     }
 }

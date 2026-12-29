@@ -5,10 +5,24 @@ namespace LinkedinBot.DTO.Bot;
 /// <summary>The logged-in user's cloud bot: pause switch, next run of each search and the latest runs. Dates are UTC.</summary>
 public class BotStatusInfo
 {
+    /// <summary>Only the pause asked by the user: the bot is also stopped while <see cref="AccessLost"/> is set.</summary>
     public bool Paused { get; set; }
+
     public DateTime? PausedAt { get; set; }
+
+    /// <summary>Set when the bot stopped because it lost the LinkedIn access: the user has to reconnect or resume.</summary>
+    public AccessLostInfo? AccessLost { get; set; }
+
     public List<BotScheduleInfo> Searches { get; set; } = [];
     public List<BotRunInfo> RecentRuns { get; set; } = [];
+}
+
+public class AccessLostInfo
+{
+    /// <summary>SessionExpired, VerificationRequired, LoginRefused or Unconfirmed.</summary>
+    public string Reason { get; set; } = string.Empty;
+
+    public DateTime DetectedAt { get; set; }
 }
 
 /// <summary>When a search runs next (null = as soon as the dispatcher sees it).</summary>

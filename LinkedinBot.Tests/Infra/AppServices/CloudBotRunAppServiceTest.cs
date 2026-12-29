@@ -35,6 +35,8 @@ public class CloudBotRunAppServiceTest : IDisposable
     private readonly Mock<IBrowserSession> _browser = new();
     private readonly Mock<ICurrentUserContext> _runUser = new();
     private readonly Mock<ILinkedInSearchAppService> _search = new();
+    private readonly Mock<ILinkedInAuthAppService> _auth = new();
+    private readonly Mock<ILinkedInAccessService> _access = new();
     private readonly Mock<IPage> _page = new();
     private readonly CancellationTokenSource _contextClosed = new();
     private readonly ServiceProvider _provider;
@@ -76,7 +78,7 @@ public class CloudBotRunAppServiceTest : IDisposable
         services.AddScoped<CloudBotCycleAppService>(sp =>
         {
             _configuredRun = sp.GetRequiredService<CloudRunContext>();
-            return new CloudBotCycleAppService(Mock.Of<ILinkedInAuthAppService>(), _search.Object, Mock.Of<ILinkedInApplyAppService>(),
+            return new CloudBotCycleAppService(_auth.Object, _search.Object, Mock.Of<ILinkedInApplyAppService>(),
                 Mock.Of<IExternalApplyUrlAppService>(), Mock.Of<IJobAnalyzerService>(), new CloudJobRoutingService(), Mock.Of<IJobTrackingService>(),
                 _configuredRun, NullLogger<CloudBotCycleAppService>.Instance);
         });
@@ -84,7 +86,7 @@ public class CloudBotRunAppServiceTest : IDisposable
 
         _sut = new CloudBotRunAppService(_searches.Object, _resumes.Object, _sessions.Object, _currentUser.Object, _browsers.Object,
             _provider.GetRequiredService<IServiceScopeFactory>(), Options.Create(new CloudBrowserSettings()),
-            Options.Create(new BotQueueSettings()),
+            Options.Create(new BotQueueSettings()), _access.Object,
             NullLogger<CloudBotRunAppService>.Instance)
         {
             TempRoot = _tempRoot
@@ -314,17 +316,51 @@ public class CloudBotRunAppServiceTest : IDisposable
     }
 
     [Fact]
-    public async Task RunAsync_ShouldReturnTheCyclesSkip_AndNotSaveTheSession_WhenTheLoginFails()
+    public async Task RunAsync_ShouldReportTheLostAccess_AndNotSaveTheSession_WhenTheLoginFails()
     {
-        // Arrange: storage state only, and it no longer reaches the feed
-        _page.SetupGet(p => p.Url).Returns("https://www.linkedin.com/login");
+        // Arrange
+        _auth.Setup(a => a.TryLogInAsync(_page.Object, It.IsAny<CancellationToken>())).ReturnsAsync(LinkedInAccess.SessionExpired);
+        _access.Setup(a => a.ReportAsync(LinkedInAccess.SessionExpired, SESSION_VERSION)).ReturnsAsync(BotRun.REASON_SESSION_EXPIRED);
 
         // Act
         var result = await _sut.RunAsync(SEARCH_ID, CancellationToken.None);
 
         // Assert
-        Assert.Equal(BotRun.REASON_LINKEDIN_LOGIN_FAILED, result.SkipReason);
+        Assert.Equal(BotRun.REASON_SESSION_EXPIRED, result.SkipReason);
+        _access.Verify(a => a.ReportAsync(LinkedInAccess.Confirmed, It.IsAny<LinkedInSessionVersion?>()), Times.Never);
         _sessions.Verify(s => s.TryRefreshStorageStateAsync(It.IsAny<LinkedInSessionVersion>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldResetTheUnconfirmedRuns_EvenWhenTheRunFailsAfterTheLogin()
+    {
+        // Arrange
+        _search.Setup(s => s.CollectJobsAsync(_page.Object)).ThrowsAsync(new PlaywrightException(
+            "navigating to https://www.linkedin.com/checkpoint/challenge/abc?token=SECRET"));
+        _page.SetupGet(p => p.Context).Returns((IBrowserContext)null!);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RunAsync(SEARCH_ID, CancellationToken.None));
+
+        // Assert: and the address of the verification never leaves the run.
+        Assert.DoesNotContain("SECRET", exception!.ToString());
+        _access.Verify(a => a.ReportAsync(LinkedInAccess.Confirmed, SESSION_VERSION), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ShouldNotReportALostAccess_WhenTheRunIsCancelledDuringTheLogin()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource();
+        _auth.Setup(a => a.TryLogInAsync(_page.Object, It.IsAny<CancellationToken>()))
+            .Callback(timeout.Cancel).ReturnsAsync(LinkedInAccess.SessionExpired);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => _sut.RunAsync(SEARCH_ID, timeout.Token));
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(exception);
+        _access.Verify(a => a.ReportAsync(It.IsAny<LinkedInAccess>(), It.IsAny<LinkedInSessionVersion?>()), Times.Never);
     }
 
     [Theory]

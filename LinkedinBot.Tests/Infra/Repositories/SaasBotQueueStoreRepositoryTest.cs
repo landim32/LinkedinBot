@@ -108,6 +108,21 @@ public class SaasBotQueueStoreRepositoryTest : IDisposable
     }
 
     [Fact]
+    public async Task ListDueAsync_ShouldLeaveOutAUserWhoLostTheLinkedInAccess()
+    {
+        var alice = ReadyUser("alice@example.com");
+        AddSearch(alice);
+        await using (var context = _database.CreateContext(0))
+        {
+            context.BotStates.Add(new BotState { UserId = alice, AccessLostAt = NOW, UpdatedAt = NOW });
+            await context.SaveChangesAsync();
+        }
+
+        await using var check = _database.CreateContext(0);
+        Assert.Empty(await new SaasBotQueueStoreRepository(check).ListDueAsync(NOW, 10));
+    }
+
+    [Fact]
     public async Task ListDueAsync_ShouldReturnOneSearchPerUser_UpToTheLimit()
     {
         // Arrange

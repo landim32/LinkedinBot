@@ -19,3 +19,9 @@ public sealed class BrowserFactAttribute : FactAttribute
         return File.Exists(playwright.Chromium.ExecutablePath);
     }
 }
+
+/// <summary>Same as <see cref="BrowserFactAttribute"/>, for theories.</summary>
+public sealed class BrowserTheoryAttribute : TheoryAttribute
+{
+    public BrowserTheoryAttribute() => Skip = new BrowserFactAttribute().Skip;
+}

@@ -100,6 +100,14 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("BotStateId"));
 
+                    b.Property<DateTime?>("AccessLostAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("access_lost_at");
+
+                    b.Property<int?>("AccessLostReason")
+                        .HasColumnType("integer")
+                        .HasColumnName("access_lost_reason");
+
                     b.Property<bool>("Paused")
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
@@ -108,6 +116,11 @@ namespace LinkedinBot.Infra.Saas.Data.Migrations
                     b.Property<DateTime?>("PausedAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("paused_at");
+
+                    b.Property<int>("UnconfirmedRuns")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("unconfirmed_runs");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp without time zone")

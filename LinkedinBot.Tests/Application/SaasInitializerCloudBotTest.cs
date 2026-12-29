@@ -94,6 +94,8 @@ public class SaasInitializerCloudBotTest
         Assert.Equal([5], settings.RetryDelaysSeconds);
         Assert.IsType<SaasBotQueueStoreRepository>(scope.ServiceProvider.GetRequiredService<IBotQueueStoreAppService>());
         Assert.IsType<BotRunService>(scope.ServiceProvider.GetRequiredService<IBotRunService>());
+        Assert.Contains(services, d => d.ServiceType == typeof(ILinkedInAccessService)
+            && d.ImplementationType == typeof(LinkedInAccessService) && d.Lifetime == ServiceLifetime.Scoped);
         Assert.IsType<CloudBotRunAppService>(scope.ServiceProvider.GetRequiredService<ICloudBotRunAppService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<BotRunJob>());
         // The dispatcher needs the Hangfire client, whose Postgres storage connects on creation: check the registrations.

@@ -38,6 +38,7 @@ public class BotControllerTests
 
         status.Paused.Should().BeFalse();
         status.PausedAt.Should().BeNull();
+        status.AccessLost.Should().BeNull();
         status.Searches.Should().BeEmpty();
         status.RecentRuns.Should().BeEmpty();
     }
@@ -50,6 +51,7 @@ public class BotControllerTests
         var paused = await Request(token, $"{PATH}/pause").PostAsync().ReceiveJson<BotStatusInfo>();
         paused.Paused.Should().BeTrue();
         paused.PausedAt.Should().NotBeNull();
+        paused.AccessLost.Should().BeNull();
 
         var pausedAgain = await Request(token, $"{PATH}/pause").PostAsync().ReceiveJson<BotStatusInfo>();
         pausedAgain.PausedAt.Should().Be(paused.PausedAt);
@@ -57,6 +59,7 @@ public class BotControllerTests
         var resumed = await Request(token, $"{PATH}/resume").PostAsync().ReceiveJson<BotStatusInfo>();
         resumed.Paused.Should().BeFalse();
         resumed.PausedAt.Should().BeNull();
+        resumed.AccessLost.Should().BeNull();
 
         (await Request(token).GetJsonAsync<BotStatusInfo>()).Paused.Should().BeFalse();
     }
