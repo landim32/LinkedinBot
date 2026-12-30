@@ -24,7 +24,10 @@ public class SaasBotQueueStoreRepository : IBotQueueStoreAppService
 
     public async Task<List<DueSearch>> ListDueAsync(DateTime utcNow, int take)
     {
-        var paused = _context.BotStates.IgnoreQueryFilters().Where(s => s.Paused).Select(s => s.UserId);
+        // Paused by the user, stopped by a lost LinkedIn access or waiting after an unconfirmed one.
+        var paused = _context.BotStates.IgnoreQueryFilters()
+            .Where(s => s.Paused || s.AccessLostAt != null || s.AccessRetryAt > utcNow)
+            .Select(s => s.UserId);
         var busy = _context.BotRuns.IgnoreQueryFilters()
             .Where(r => BotRun.ActiveStatuses.Contains(r.Status))
             .Select(r => r.UserId);

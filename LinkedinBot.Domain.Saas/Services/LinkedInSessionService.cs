@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using FluentValidation;
+using LinkedinBot.Domain.Saas.Extensions;
 using LinkedinBot.Domain.Saas.Models;
 using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
@@ -44,14 +45,17 @@ public class LinkedInSessionService : ILinkedInSessionService
     private readonly ICurrentUserAccessor _currentUser;
     private readonly IValidator<LinkedInCredentialsInfo> _validator;
     private readonly ILogger<LinkedInSessionService> _logger;
+    private readonly IBotStateRepository _botStates;
 
     public LinkedInSessionService(
         ILinkedInSessionRepository repository,
         IUserDataProtector protector,
         ICurrentUserAccessor currentUser,
         IValidator<LinkedInCredentialsInfo> validator,
+        IBotStateRepository botStates,
         ILogger<LinkedInSessionService> logger)
     {
+        _botStates = botStates;
         _repository = repository;
         _protector = protector;
         _currentUser = currentUser;
@@ -73,6 +77,7 @@ public class LinkedInSessionService : ILinkedInSessionService
         session.CookieCount = state.CookieCount;
         await SaveAsync(session, isNew);
 
+        await ReconnectedAsync();
         _logger.LogInformation("User {UserId} saved a LinkedIn session ({Count} cookies).", userId, state.CookieCount);
         return await ToInfoAsync(session);
     }
@@ -87,6 +92,7 @@ public class LinkedInSessionService : ILinkedInSessionService
         session.EncryptedPassword = _protector.Protect(userId, PURPOSE_PASSWORD, info.Password);
         await SaveAsync(session, isNew);
 
+        await ReconnectedAsync();
         _logger.LogInformation("User {UserId} saved LinkedIn credentials.", userId);
         return await ToInfoAsync(session);
     }
@@ -188,6 +194,12 @@ public class LinkedInSessionService : ILinkedInSessionService
         else
             await _repository.UpdateAsync(session);
     }
+
+    /// <summary>
+    /// A new session or new credentials end a stop for lost access. Only after saving them: a run still using the old
+    /// session cannot record the loss again (its session version no longer matches).
+    /// </summary>
+    private Task ReconnectedAsync() => _botStates.ClearAccessLostAsync(DateTime.UtcNow.TruncateToMicroseconds());
 
     private async Task<LinkedInSessionInfo> ToInfoAsync(LinkedInSession session)
     {

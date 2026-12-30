@@ -136,6 +136,7 @@ public static class SaasInitializer
         services.AddScoped<IBotQueueStoreAppService, SaasBotQueueStoreRepository>();
         services.AddScoped<IBotDispatchService, BotDispatchService>();
         services.AddScoped<IBotRunService, BotRunService>();
+        services.AddScoped<ILinkedInAccessService, LinkedInAccessService>();
 
         // The bot cycle (#10): one shared browser per instance, one isolated context per run.
         services.AddSingleton<IBrowserPoolAppService, PlaywrightBrowserPoolAppService>();

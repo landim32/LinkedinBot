@@ -307,6 +307,23 @@ public class SaasDbContextTest
     }
 
     [Fact]
+    public void Model_ShouldMapTheAccessLossOfTheBotState()
+    {
+        // Arrange
+        var entity = BuildPostgresModel().FindEntityType(typeof(BotState))!;
+        string Column(string property) =>
+            $"{entity.FindProperty(property)!.GetColumnName()} {entity.FindProperty(property)!.GetColumnType()}";
+
+        // Assert
+        Assert.Equal("access_lost_at timestamp without time zone", Column(nameof(BotState.AccessLostAt)));
+        Assert.Equal("access_lost_reason integer", Column(nameof(BotState.AccessLostReason)));
+        Assert.Equal("access_retry_at timestamp without time zone", Column(nameof(BotState.AccessRetryAt)));
+        Assert.Equal("unconfirmed_runs integer", Column(nameof(BotState.UnconfirmedRuns)));
+        Assert.Equal(0, entity.FindProperty(nameof(BotState.UnconfirmedRuns))!.GetDefaultValue());
+        Assert.Null(entity.FindProperty(nameof(BotState.IsStopped)));
+    }
+
+    [Fact]
     public void Model_ShouldDefaultBotStatePausedToFalse_ButAlwaysSendTheValue()
     {
         // Arrange

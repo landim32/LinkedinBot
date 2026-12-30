@@ -5,6 +5,7 @@ using LinkedinBot.Domain.Saas.Repositories.Interfaces;
 using LinkedinBot.Domain.Saas.Services.Interfaces;
 using LinkedinBot.DTO.Exceptions;
 using LinkedinBot.DTO.Models;
+using LinkedinBot.Infra.AppServices;
 using LinkedinBot.Infra.Interfaces.AppServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -34,6 +35,7 @@ public class CloudBotRunAppService : ICloudBotRunAppService
     private readonly CloudBrowserSettings _settings;
     private readonly BotQueueSettings _queue;
     private readonly ILogger<CloudBotRunAppService> _logger;
+    private readonly ILinkedInAccessService _access;
 
     /// <summary>Share of the run timeout after which no more external jobs are started.</summary>
     private const double EXTERNAL_SEARCH_TIME_SHARE = 0.8;
@@ -52,8 +54,10 @@ public class CloudBotRunAppService : ICloudBotRunAppService
         IServiceScopeFactory scopes,
         IOptions<CloudBrowserSettings> settings,
         IOptions<BotQueueSettings> queue,
+        ILinkedInAccessService access,
         ILogger<CloudBotRunAppService> logger)
     {
+        _access = access;
         _searches = searches;
         _resumes = resumes;
         _sessions = sessions;
@@ -66,6 +70,19 @@ public class CloudBotRunAppService : ICloudBotRunAppService
     }
 
     public async Task<CloudBotRunResult> RunAsync(long searchPreferenceId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await RunSearchAsync(searchPreferenceId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !ReferenceEquals(LogSafe.Of(ex), ex))
+        {
+            // The queue logs what leaves here: without the address of a verification page.
+            throw LogSafe.Of(ex);
+        }
+    }
+
+    private async Task<CloudBotRunResult> RunSearchAsync(long searchPreferenceId, CancellationToken cancellationToken)
     {
         // Counted from here: waiting for a free browser is part of the run's time.
         var externalDeadline = Clock.GetUtcNow() + TimeSpan.FromMinutes(_queue.RunTimeoutMinutes * EXTERNAL_SEARCH_TIME_SHARE);
@@ -103,22 +120,36 @@ public class CloudBotRunAppService : ICloudBotRunAppService
             {
                 await using var scope = _scopes.CreateAsyncScope();
                 scope.ServiceProvider.GetRequiredService<ICurrentUserContext>().SetUser(userId);
-                scope.ServiceProvider.GetRequiredService<CloudRunContext>()
-                    .Configure(search, resumeMarkdown, credentials, resumePdfPath, _settings, externalDeadline, Clock);
+                var run = scope.ServiceProvider.GetRequiredService<CloudRunContext>();
+                run.Configure(search, resumeMarkdown, credentials, resumePdfPath, _settings, externalDeadline, Clock);
 
                 var cycle = scope.ServiceProvider.GetRequiredService<CloudBotCycleAppService>();
-                result = await cycle.RunAsync(browser.Page, search, runToken.Token);
+                try
+                {
+                    result = await cycle.RunAsync(browser.Page, search, runToken.Token);
+                }
+                finally
+                {
+                    // Even if the run fails or loses the access later: it was not one more unconfirmed run.
+                    if (run.AccessConfirmed)
+                        await ResetUnconfirmedQuietlyAsync(sessionVersion);
+                }
             }
             catch (Exception ex) when (runToken.IsCancellationRequested)
             {
                 // Closing the context aborts the pending Playwright call ("target closed").
+                // RunAsync lets cancellations through as they are, so the inner exception is cleaned here.
                 if (cancellationToken.IsCancellationRequested)
                     throw ex as OperationCanceledException
-                        ?? new OperationCanceledException("The run was cancelled (timeout or shutdown).", ex, cancellationToken);
+                        ?? new OperationCanceledException("The run was cancelled (timeout or shutdown).", LogSafe.Of(ex), cancellationToken);
 
                 // Closed by the watchdog (stuck) or a browser crash: a failed attempt, retried by the queue.
                 throw new InvalidOperationException("The browser context was closed before the run finished.", ex);
             }
+
+            // The cookies of a session LinkedIn ended are never kept.
+            if (result.LostAccess is { } lost)
+                return CloudBotRunResult.Skip((await _access.ReportAsync(lost, sessionVersion))!);
 
             if (result.SkipReason is null)
                 await KeepRefreshedSessionAsync(browser, sessionVersion);
@@ -127,6 +158,18 @@ public class CloudBotRunAppService : ICloudBotRunAppService
         finally
         {
             DeleteQuietly(runFolder);
+        }
+    }
+
+    private async Task ResetUnconfirmedQuietlyAsync(LinkedInSessionVersion? sessionVersion)
+    {
+        try
+        {
+            await _access.ReportAsync(LinkedInAccess.Confirmed, sessionVersion);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Could not reset the unconfirmed runs ({ExceptionType}).", ex.GetType().Name);
         }
     }
 

@@ -241,7 +241,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error during Easy Apply for: {Title}", job.Title);
+            _logger.LogError(LogSafe.Of(ex), "Error during Easy Apply for: {Title}", job.Title);
             await SaveDiagnosticAsync(page, "error");
 
             // No form ever opened: there is nothing to discard.
@@ -325,7 +325,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "[diag] Could not save diagnostic '{Label}'", label);
+            _logger.LogDebug(LogSafe.Of(ex), "[diag] Could not save diagnostic '{Label}'", label);
         }
     }
 
@@ -366,7 +366,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Error clicking Easy Apply button");
+            _logger.LogWarning(LogSafe.Of(ex), "Error clicking Easy Apply button");
             return false;
         }
     }
@@ -441,7 +441,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Error filling text input {Index}", i);
+                _logger.LogWarning(LogSafe.Of(ex), "Error filling text input {Index}", i);
             }
         }
     }
@@ -475,7 +475,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Error filling textarea {Index}", i);
+                _logger.LogWarning(LogSafe.Of(ex), "Error filling textarea {Index}", i);
             }
         }
     }
@@ -557,7 +557,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Error filling select {Index}", i);
+                _logger.LogWarning(LogSafe.Of(ex), "Error filling select {Index}", i);
             }
         }
     }
@@ -623,7 +623,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Error filling radio group {Index}", i);
+                _logger.LogWarning(LogSafe.Of(ex), "Error filling radio group {Index}", i);
             }
         }
     }
@@ -785,7 +785,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to upload resume {Path}", _resumePdfPath);
+            _logger.LogWarning(LogSafe.Of(ex), "Failed to upload resume {Path}", _resumePdfPath);
         }
     }
 
@@ -886,7 +886,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "No safety reminder dialog detected (this is normal)");
+            _logger.LogDebug(LogSafe.Of(ex), "No safety reminder dialog detected (this is normal)");
         }
     }
 
@@ -915,7 +915,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
         catch (Exception ex)
         {
-            _logger.LogInformation(ex, "Could not dismiss success dialog (may have auto-closed)");
+            _logger.LogInformation(LogSafe.Of(ex), "Could not dismiss success dialog (may have auto-closed)");
         }
     }
 
@@ -960,7 +960,7 @@ public class LinkedInApplyAppService : ILinkedInApplyAppService
         }
         catch (Exception ex)
         {
-            _logger.LogInformation(ex, "Error dismissing modal");
+            _logger.LogInformation(LogSafe.Of(ex), "Error dismissing modal");
         }
 
         return false;

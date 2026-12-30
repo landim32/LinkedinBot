@@ -20,7 +20,14 @@ public class BotRun
     public const string REASON_ABANDONED = "The run did not finish in time and was abandoned.";
     public const string REASON_NO_RESUME = "No resume: upload one in the panel.";
     public const string REASON_NO_LINKEDIN_SESSION = "No LinkedIn session: connect LinkedIn in the panel.";
-    public const string REASON_LINKEDIN_LOGIN_FAILED = "The LinkedIn session expired or the login was refused: reconnect LinkedIn.";
+
+    public const string REASON_SESSION_EXPIRED = "The LinkedIn session expired: reconnect LinkedIn.";
+    public const string REASON_VERIFICATION_REQUIRED =
+        "LinkedIn asked for a security verification: complete it in your browser and reconnect.";
+    public const string REASON_LOGIN_REFUSED = "LinkedIn refused the stored credentials: reconnect LinkedIn.";
+    public const string REASON_ACCESS_UNCONFIRMED = "LinkedIn access could not be confirmed. It is checked again on the next run.";
+    public const string REASON_ACCESS_UNCONFIRMED_PAUSED =
+        "LinkedIn access could not be confirmed in 3 runs in a row: resume the bot or reconnect LinkedIn.";
 
     public static readonly BotRunStatus[] ActiveStatuses = [BotRunStatus.Queued, BotRunStatus.Running, BotRunStatus.Retrying];
 

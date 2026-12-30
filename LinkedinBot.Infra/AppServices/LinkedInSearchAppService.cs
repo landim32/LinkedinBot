@@ -21,9 +21,13 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
     /// <summary>Waits for the apply button before giving up (the panel renders it after the title).</summary>
     private const int APPLY_BUTTON_CHECKS = 7;
 
-    public LinkedInSearchAppService(IOptions<JobSearchSettings> settings, ILogger<LinkedInSearchAppService> logger)
+    private readonly bool _saveDiagnostics;
+
+    public LinkedInSearchAppService(IOptions<JobSearchSettings> settings, IOptions<BrowserSettings> browserSettings,
+        ILogger<LinkedInSearchAppService> logger)
     {
         _settings = settings.Value;
+        _saveDiagnostics = browserSettings.Value.SaveDiagnostics;
         _logger = logger;
     }
 
@@ -31,6 +35,14 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
     {
         if (!await OpenSearchAsync(page, BuildSearchUrl(_settings.EasyApply)))
         {
+            // The files hold the user's page: off with Browser:SaveDiagnostics=false (required by the CloudWorker).
+            if (!_saveDiagnostics)
+            {
+                _logger.LogWarning("No job cards found on the search page. Current URL: {Url}",
+                    LogSafe.UrlWithoutQuery(page.Url));
+                return new List<JobListing>();
+            }
+
             var screenshotPath = Path.GetFullPath(
                 Path.Combine("debug", $"no-job-cards-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
             Directory.CreateDirectory(Path.GetDirectoryName(screenshotPath)!);
@@ -39,7 +51,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
 
             _logger.LogWarning(
                 "No job cards found on the search page. Current URL: {Url} | Title: {Title} | Screenshot: {Screenshot}",
-                page.Url, await page.TitleAsync(), screenshotPath);
+                LogSafe.UrlWithoutQuery(page.Url), await page.TitleAsync(), screenshotPath);
             return new List<JobListing>();
         }
 
@@ -174,7 +186,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.LogWarning(ex, "Failed to scrape job card {Index}", i);
+                _logger.LogWarning(LogSafe.Of(ex), "Failed to scrape job card {Index}", i);
             }
 
             if (job is not null)
@@ -281,7 +293,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Error scraping job details at {Url}", jobUrl);
+            _logger.LogWarning(LogSafe.Of(ex), "Error scraping job details at {Url}", jobUrl);
             return null;
         }
     }
@@ -338,7 +350,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "No more pages available");
+            _logger.LogDebug(LogSafe.Of(ex), "No more pages available");
         }
 
         return false;
@@ -383,7 +395,7 @@ public class LinkedInSearchAppService : ILinkedInSearchAppService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to dismiss job at {Url}", jobUrl);
+            _logger.LogWarning(LogSafe.Of(ex), "Failed to dismiss job at {Url}", jobUrl);
         }
     }
 }

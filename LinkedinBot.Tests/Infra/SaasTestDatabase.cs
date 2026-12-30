@@ -3,6 +3,7 @@ using LinkedinBot.Infra.Saas.AppServices;
 using LinkedinBot.Infra.Saas.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace LinkedinBot.Tests.Infra;
 
@@ -25,12 +26,15 @@ public sealed class SaasTestDatabase : IDisposable
         context.Database.EnsureCreated();
     }
 
-    public SaasDbContext CreateContext(long currentUserId)
+    public SaasDbContext CreateContext(long currentUserId, params IInterceptor[] interceptors)
     {
         var currentUser = new CurrentUserContext();
         if (currentUserId > 0)
             currentUser.SetUser(currentUserId);
-        return new SaasDbContext(_options, currentUser);
+        var options = interceptors.Length == 0
+            ? _options
+            : new DbContextOptionsBuilder<SaasDbContext>(_options).AddInterceptors(interceptors).Options;
+        return new SaasDbContext(options, currentUser);
     }
 
     public long AddUser(string email)

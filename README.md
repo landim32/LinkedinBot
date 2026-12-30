@@ -741,15 +741,34 @@ Everything is stored only **encrypted** (ASP.NET Core Data Protection, bound to 
 
 ### Cloud bot (CloudWorker)
 
-`LinkedinBot.CloudWorker` runs the bot in the cloud, per user, with [Hangfire](https://www.hangfire.io/) (Postgres storage in its own `hangfire` schema of the SaaS database). Once a minute a dispatcher queues one run for each search that is due (`searchIntervalMinutes` after the previous one) of every user that is not paused and has a resume and a LinkedIn session — **one active run per user** at a time. Failed runs are retried (`BotQueue:MaxAttempts`, `RetryDelaysSeconds`) and, after the last attempt, kept as **dead-letter**. Each run opens a **new, isolated browser context** (own cookies and storage) with the user's LinkedIn session, searches with the user's search settings, analyzes each new job with the AI against the user's resume and the search's `compatibilityThreshold`, applies to compatible **Easy Apply** jobs (external jobs, and forms the bot cannot complete, become `ManualPending`: the cloud never sends them) and saves the refreshed LinkedIn cookies again, encrypted.
+`LinkedinBot.CloudWorker` runs the bot in the cloud, per user, with [Hangfire](https://www.hangfire.io/) (Postgres storage in its own `hangfire` schema of the SaaS database). Once a minute a dispatcher queues one run for each search that is due (`searchIntervalMinutes` after the previous one) of every user that is not paused (nor stopped by a lost LinkedIn access) and has a resume and a LinkedIn session — **one active run per user** at a time. Failed runs are retried (`BotQueue:MaxAttempts`, `RetryDelaysSeconds`) and, after the last attempt, kept as **dead-letter**. Each run opens a **new, isolated browser context** (own cookies and storage) with the user's LinkedIn session, searches with the user's search settings, analyzes each new job with the AI against the user's resume and the search's `compatibilityThreshold`, applies to compatible **Easy Apply** jobs (external jobs, and forms the bot cannot complete, become `ManualPending`: the cloud never sends them) and saves the refreshed LinkedIn cookies again, encrypted.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/bot` | Pause switch, next run of each search and the latest 20 runs (`status`: `Queued`, `Running`, `Retrying`, `Succeeded`, `Skipped`, `DeadLetter`; `reason` is a fixed message, never error details) |
+| `GET /api/bot` | Pause switch, `accessLost`, next run of each search and the latest 20 runs (`status`: `Queued`, `Running`, `Retrying`, `Succeeded`, `Skipped`, `DeadLetter`; `reason` is a fixed message, never error details) |
 | `POST /api/bot/pause` | Pause: no new runs; queued runs and retries are skipped; a run in progress finishes |
-| `POST /api/bot/resume` | Resume: due searches are queued again within a minute |
+| `POST /api/bot/resume` | Resume (also after a lost LinkedIn access, which the next run checks again): due searches are queued again within a minute |
 
 All require `Authorization: Bearer {token}`.
+
+#### Lost LinkedIn access
+
+When a run finds the user logged out, the bot stops for that user: no new runs, no applications, and the jobs not processed are not counted as failures. `GET /api/bot` then returns `accessLost` (`null` otherwise); `paused` stays only the user's own pause.
+
+```json
+"accessLost": { "reason": "VerificationRequired", "detectedAt": "2026-12-28T17:42:10" }
+```
+
+| `reason` | What happened | How to get running again |
+|---|---|---|
+| `SessionExpired` | The session ended and there are no stored credentials (or it ended during a run) | Send a new session |
+| `VerificationRequired` | LinkedIn asked for a security verification (never solved by the bot) | Complete it in your browser, then send a new session |
+| `LoginRefused` | LinkedIn refused the stored e-mail/password (one attempt per run) | Fix the credentials or send a new session |
+| `Unconfirmed` | The access could not be confirmed in 3 runs in a row | `POST /api/bot/resume`, or reconnect |
+
+A network failure, a LinkedIn error (429/5xx) or a login form that does not show up only counts as an unconfirmed access: the bot only stops at the third in a row, and before that the user's next run waits 30 minutes. A confirmed access, a reconnection or `POST /api/bot/resume` ends the wait.
+
+Saving a new session or credentials resumes the bot by itself (unless the user also paused it).
 
 ### Jobs (status flow)
 
@@ -818,6 +837,8 @@ dotnet ef database update AddBotQueue --project LinkedinBot.Infra.Saas --startup
 | `Failed` | `Failed` |
 
 Deleted: the whole `saas.job_status_transitions` table and the `found_at`, `processing_attempts`, `search_preference_id` and `should_apply` columns of `saas.user_jobs`. `analyzed_at` becomes required again (jobs never analyzed get their `found_at`).
+
+Reverting to `AddBotQueue` also undoes every later migration, including `AddAccessLost` and `AddAccessRetryAt` (`access_lost_at`, `access_lost_reason`, `unconfirmed_runs` and `access_retry_at` of `saas.bot_states`): users stopped only by a lost LinkedIn access run again.
 
 All require `Authorization: Bearer {token}`. Invalid query `400`; another user's job `404`. `reason` is a fixed message or the AI's reasoning, never error details.
 

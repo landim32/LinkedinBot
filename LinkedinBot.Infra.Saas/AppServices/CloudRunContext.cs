@@ -22,6 +22,9 @@ public class CloudRunContext
 
     public bool IsConfigured => _jobSearch is not null;
 
+    /// <summary>Set by the cycle once LinkedIn was reached logged in, even if the access is lost later.</summary>
+    public bool AccessConfirmed { get; set; }
+
     public JobSearchSettings JobSearch => _jobSearch ?? throw NotConfigured();
     public LinkedInSettings LinkedIn => _linkedIn ?? throw NotConfigured();
     public ResumeSettings Resume => _resume ?? throw NotConfigured();

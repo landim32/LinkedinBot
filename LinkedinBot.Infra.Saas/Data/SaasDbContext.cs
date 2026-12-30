@@ -302,6 +302,11 @@ public class SaasDbContext : DbContext
             // DEFAULT false in the database; EF always sends the value (no sentinel problem with "false").
             entity.Property(e => e.Paused).HasColumnName("paused").HasDefaultValue(false).ValueGeneratedNever().IsRequired();
             entity.Property(e => e.PausedAt).HasColumnName("paused_at");
+            entity.Property(e => e.AccessLostAt).HasColumnName("access_lost_at");
+            entity.Property(e => e.AccessLostReason).HasColumnName("access_lost_reason").HasConversion<int?>();
+            entity.Property(e => e.UnconfirmedRuns).HasColumnName("unconfirmed_runs").HasDefaultValue(0).ValueGeneratedNever().IsRequired();
+            entity.Property(e => e.AccessRetryAt).HasColumnName("access_retry_at");
+            entity.Ignore(e => e.IsStopped);
             entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
 
             entity.HasOne<User>()

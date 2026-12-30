@@ -1,3 +1,5 @@
+using LinkedinBot.DTO.Models;
+
 namespace LinkedinBot.Infra.Interfaces.AppServices;
 
 /// <summary>
@@ -16,6 +18,11 @@ public interface ICloudBotRunAppService
 /// </summary>
 public record CloudBotRunResult(string? SkipReason = null)
 {
+    /// <summary>Set by the cycle when the LinkedIn access was not there or was lost during the run.</summary>
+    public LinkedInAccess? LostAccess { get; init; }
+
+    public static CloudBotRunResult Lost(LinkedInAccess access) => new() { LostAccess = access };
+
     public static CloudBotRunResult Done { get; } = new();
     public static CloudBotRunResult Skip(string reason) => new(reason);
 }
