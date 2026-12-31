@@ -1,0 +1,39 @@
+{
+  "name": "linkedinbot-extension",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.22.2"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm run test",
+    "build": "vite build --mode dev",
+    "package": "node build/package.ts release",
+    "package:dev": "node build/package.ts dev"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/chrome": "0.3.10",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "fflate": "0.8.4",
+    "jsdom": "31.3.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.79.0",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

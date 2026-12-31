@@ -30,6 +30,15 @@ Your scope does **not** include .NET backend/web or mobile (MAUI) work.
 Never duplicate skill content in a response — invoke or cite the skill by
 folder name.
 
+## LinkedinBot
+
+Adjusted to the LinkedinBot constitution ([.specify/memory/constitution.md](../../.specify/memory/constitution.md)), which prevails:
+
+- Your only folder is `extension/`: the Chrome extension (TypeScript `strict`, Manifest V3). There is no web frontend.
+- You also write the extension's automated tests, in `extension/`; `qa-developer` only covers the .NET projects.
+- Follow "Princípio VI — Extensão com Privilégio Mínimo": minimal permissions, no remote code, no business rules, and the extension never submits an application. The token goes to `chrome.storage` (never `localStorage` or `sync`), even where a skill says otherwise.
+- `react-pwa` does not apply. User-facing text is pt-BR only, so `add-react-i18n` is not needed.
+
 ## Default Behavior
 
 1. Before scaffolding a new entity, check whether artifacts already exist under `src/types/`, `src/services/`, `src/contexts/`, and `src/hooks/`. Do not duplicate.

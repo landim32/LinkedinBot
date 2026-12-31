@@ -866,6 +866,45 @@ export Auth__Email=apitests@example.com Auth__Password='choose-a-password'
 dotnet test LinkedinBot.ApiTests
 ```
 
+## 🧩 Chrome Extension
+
+`extension/` holds the Chrome extension (TypeScript, Manifest V3) that signs in to the SaaS account. For now it only logs in and out; the queue of pending jobs and form filling come later. The interface is in Portuguese.
+
+**Requirements:** Node 22.22.2 or newer (22.x), Google Chrome 140 or newer and the SaaS API running (see above).
+
+### Install for development
+
+```bash
+cd extension
+npm ci
+npm run build        # writes extension/dist
+```
+
+1. Start the API (`dotnet run --project LinkedinBot.Api`, `http://localhost:5223`). With Docker compose the port is 8080: set `EXTENSION_API_URL=http://localhost:8080` before building.
+2. Create an account if you have none (`POST /api/auth/register`, for example in Swagger). The extension does not register accounts.
+3. In `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose `extension/dist`.
+4. Open the extension and sign in. You stay signed in until the token expires, the API refuses it or you click **Sair**.
+
+The extension asks only for its own storage and access to the API address. The password is never stored; the token stays in `chrome.storage.local`, closed to content scripts. The API needs no CORS change.
+
+### Checks and packaging
+
+| Command (in `extension/`) | Result |
+|---|---|
+| `npm run check` | Lint, type check and tests |
+| `npm run build` | Development build in `dist/` |
+| `npm run package:dev` | Development zip in `artifacts/` |
+| `npm run package` | Zip for users in `artifacts/` |
+
+| Variable | Development | Package for users |
+|---|---|---|
+| `EXTENSION_API_URL` | Optional, default `http://localhost:5223` | Required, `https`, origin only |
+| `EXTENSION_VERSION` | Optional, default `0.0.1-dev` | Required, like the release tag (`0.5.0` or `v0.5.0`) |
+
+Set them in the environment or in `extension/.env` (see `.env.example`; the environment wins).
+
+Releases carry the extension zip once the repository variable `EXTENSION_API_URL` (Settings → Secrets and variables → Actions → Variables) holds the production address. Until then the release is created without it, with a warning.
+
 ## 🔄 How It Works
 
 ### Application Flow
@@ -928,7 +967,7 @@ Press `Ctrl+C` (Console) or send SIGTERM (Worker/Docker) to gracefully stop the 
 
 ### GitHub Actions
 
-Two workflows automate versioning and releases:
+Three workflows automate versioning, releases and the extension checks:
 
 **1. Version and Tag** (`version-tag.yml`)
 - **Trigger:** Push to `main` or manual dispatch
@@ -940,6 +979,11 @@ Two workflows automate versioning and releases:
 - Creates a release branch `releases/v{version}` for minor/major bumps
 - Creates a GitHub Release with auto-generated notes
 - Patch-only changes are tagged but do not create a release
+- After a release is created, the `extension-package` job attaches the Chrome extension zip, if the variable `EXTENSION_API_URL` is set
+
+**3. Chrome Extension** (`extension.yml`)
+- **Trigger:** Pull requests that touch `extension/`
+- Runs lint, type check and tests, builds a development zip and publishes it as a workflow artifact
 
 ### Commit Message Conventions
 

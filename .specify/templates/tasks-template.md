@@ -8,7 +8,7 @@ description: "Task list template for feature implementation"
 **Input**: Design documents from `/specs/[###-feature-name]/`
 **Prerequisites**: plan.md (required), spec.md (required for user stories), research.md, data-model.md, contracts/
 
-**Tests**: The examples below include test tasks. Per constitution v2.0.0, tests are MANDATORY for any change to the SaaS layer (`Domain.Saas`, `Infra.Saas`, `Api`, `CloudWorker`) — unit tests in `LinkedinBot.Tests`, API tests in `LinkedinBot.ApiTests`, written by `qa-developer`. For the local bot (`Domain`, `Infra*`, `Console`, `Worker`) tests remain OPTIONAL; include a manual run of the affected host instead.
+**Tests**: The examples below include test tasks. Per constitution v3.1.0, tests are MANDATORY for any change to the SaaS layer (`Domain.Saas`, `Infra.Saas`, `Api`, `CloudWorker`) — unit tests in `LinkedinBot.Tests`, API tests in `LinkedinBot.ApiTests`, written by `qa-developer`. They are also MANDATORY for the Chrome extension's authentication, token storage, API calls and error handling — in `extension/`, written by `react-developer` — plus a manual run in Chrome when the manifest or UI changes. For the local bot (`Domain`, `Infra*`, `Console`, `Worker`) tests remain OPTIONAL; include a manual run of the affected host instead.
 
 **Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
 

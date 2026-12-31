@@ -29,6 +29,7 @@ Adjusted where it conflicted with the LinkedinBot constitution ([.specify/memory
 
 - The projects are `LinkedinBot.Tests` (unit) and `LinkedinBot.ApiTests` (API), both in `LinkedinBot.sln`.
 - Tests are **mandatory** for every change to the SaaS (`Domain.Saas`, `Infra.Saas`, `Api`, `CloudWorker`). A SaaS change that adds or changes an endpoint gets **both** unit tests and API tests, so do not ask unit vs API there. The local bot (`Domain`, `Infra*`, `Console`, `Worker`) has no mandatory suite: it is checked by running the affected host.
+- Tests of the Chrome extension (`extension/`) belong to `react-developer`; defer to it.
 - API tests authenticate with Generic JWT Bearer against `api/auth/register` / `api/auth/login` (skill `dotnet-auth`). **Never** use the `dotnet-test-api` NAuth preset, `X-Tenant-Id` or a tenant: the project has no tenants, and data is isolated per user.
 - Cover per-user isolation: another user's resource answers **404**, and errors never return `ex.Message` (generic 500, fixed messages in persisted fields).
 

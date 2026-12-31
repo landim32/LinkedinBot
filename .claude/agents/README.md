@@ -19,9 +19,9 @@ Authoritative sources:
 These definitions come from `awesome-ai-skills` and were adjusted where they
 conflicted with the LinkedinBot constitution
 ([.specify/memory/constitution.md](../../.specify/memory/constitution.md)),
-which prevails. The project is **backend only**, so only these agents apply:
-`analyst`, `dotnet-developer`, `qa-developer` and `devops-engineer`
-(see "Responsabilidades dos Agentes"). The others (`react-developer`,
-`dotnet-mobile-developer`, `ux-designer`, `social-media`,
+which prevails. The project has a .NET backend and a Chrome extension
+(`extension/`), so only these agents apply: `analyst`, `dotnet-developer`,
+`qa-developer`, `react-developer` (extension only) and `devops-engineer`
+(see "Responsabilidades dos Agentes"). The others (`dotnet-mobile-developer`, `ux-designer`, `social-media`,
 `music-compositor`) are kept only for parity with `awesome-ai-skills` and
 must not be used here.
