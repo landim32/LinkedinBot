@@ -13,6 +13,10 @@ jobs:
     permissions:
       contents: write
 
+    outputs:
+      should_release: ${{ steps.version_check.outputs.should_release }}
+      tag: ${{ steps.version_check.outputs.latest_tag }}
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -86,3 +90,49 @@ jobs:
         echo "## Release Skipped" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "${{ steps.version_check.outputs.reason }}" >> $GITHUB_STEP_SUMMARY
+
+  extension-package:
+    needs: create-release
+    if: ${{ needs.create-release.outputs.should_release == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      EXTENSION_API_URL: ${{ vars.EXTENSION_API_URL }}
+      EXTENSION_VERSION: ${{ needs.create-release.outputs.tag }}
+
+    steps:
+    - name: Skip without a production address
+      if: env.EXTENSION_API_URL == ''
+      run: |
+        echo "::warning::EXTENSION_API_URL is not set: release $EXTENSION_VERSION has no extension package."
+        echo "## Extension package skipped" >> "$GITHUB_STEP_SUMMARY"
+        echo "Set the repository variable EXTENSION_API_URL to attach it to the next releases." >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Checkout the released code
+      if: env.EXTENSION_API_URL != ''
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.create-release.outputs.tag }}
+
+    - name: Set up Node
+      if: env.EXTENSION_API_URL != ''
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: extension/package-lock.json
+
+    - name: Check and package
+      if: env.EXTENSION_API_URL != ''
+      working-directory: extension
+      run: |
+        npm ci
+        npm run check
+        npm run package
+
+    - name: Attach the package to the release
+      if: env.EXTENSION_API_URL != ''
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: gh release upload "$EXTENSION_VERSION" extension/artifacts/*.zip --clobber

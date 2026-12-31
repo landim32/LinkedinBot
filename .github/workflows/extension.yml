@@ -1,0 +1,32 @@
+name: Chrome Extension
+
+on:
+  pull_request:
+    paths:
+      - 'extension/**'
+      - '.github/workflows/extension.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-package:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run package:dev
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linkedinbot-extension
+          path: extension/artifacts/*.zip
+          if-no-files-found: error

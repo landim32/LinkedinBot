@@ -72,6 +72,22 @@ public class AuthControllerTests
     }
 
     [Fact]
+    public async Task Login_FromBrowserExtension_ShouldReturnOkWithoutCorsHeader()
+    {
+        // The extension calls the API through its host permission: CORS stays closed to websites.
+        var info = TestDataHelper.NewRegisterInfo();
+        await _fixture.CreateAnonymousRequest("api/auth/register").PostJsonAsync(info);
+
+        var response = await _fixture.CreateAnonymousRequest("api/auth/login")
+            .WithHeader("Origin", "chrome-extension://abcdefghijklmnopabcdefghijklmnop")
+            .AllowAnyHttpStatus()
+            .PostJsonAsync(new LoginInfo { Email = info.Email, Password = info.Password });
+
+        response.StatusCode.Should().Be(200);
+        response.Headers.Contains("Access-Control-Allow-Origin").Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Me_WithToken_ShouldReturnLoggedUser()
     {
         var response = await _fixture.CreateAuthenticatedRequest("api/auth/me")

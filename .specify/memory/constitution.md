@@ -1,30 +1,34 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 3.0.1 → 3.0.2
-Bump rationale: PATCH. Na tabela de Variáveis de Ambiente, o padrão de `Browser__Engine` passa de
-`chromium` para `firefox` (Console e Worker), porque o LinkedIn recusou o código de verificação vindo
-do Chromium headless; nenhum princípio nem seção muda (pedido do usuário, PR #41, 2026-12-17).
+Version change: 3.0.2 → 3.1.0
+Bump rationale: MINOR. Entra um segundo componente, a extensão do Chrome em `extension/`, com seção e
+princípio próprios (issue #15, pedido do usuário, 2026-12-29). Nenhuma regra do backend é removida ou
+redefinida.
 
 Modified principles / sections:
-  - Variáveis de Ambiente → `Browser__Engine`: `firefox` (padrão) ou `chromium`;
-    `Browser__UserDataDir`: padrão `./user-data/firefox`, uma pasta por engine
+  - Visão Geral do Projeto → dois componentes: backend (raiz) e extensão (`extension/`)
+  - Skills Obrigatórias → skills de React para a interface da extensão
+  - Regras Gerais → verificação de tipos, testes e build da extensão antes de uma mudança ser dada como pronta
+  - Estrutura do Repositório → pasta `extension/`
+  - Responsabilidades dos Agentes → `react-developer` (código e testes da extensão); fluxo atualizado
 
-Added sections: nenhuma
+Added sections:
+  - Extensão do Chrome (`extension/`), com o Princípio VI — Extensão com Privilégio Mínimo
 Removed sections: nenhuma
 
 Templates requiring updates:
-  ✅ .specify/templates/plan-template.md — Constitution Check cita a v3.0.2
+  ✅ .specify/templates/plan-template.md — cita a v3.1.0; gate VI e testes da extensão
   ✅ .specify/templates/spec-template.md — sem mudança necessária
-  ⚠ .specify/templates/tasks-template.md — ainda cita "constitution v2.0.0" (anterior a esta emenda;
-    não alterado aqui, a pedido)
-  ✅ CLAUDE.md e README.md — já descrevem o Firefox como padrão (mesmo PR)
+  ✅ .specify/templates/tasks-template.md — cita a v3.1.0 (antes v2.0.0, issue #45) e os testes da extensão
+  ✅ CLAUDE.md — componentes e agentes
+  ✅ .claude/agents/README.md, react-developer.md e qa-developer.md — `react-developer` passa a valer aqui
+  ⚠ README.md e CLAUDE.md (comandos da extensão) — atualizar quando a extensão for implementada
 
-Follow-up TODOs (vindos da 3.0.0, não revisados nesta emenda):
-  - CLAUDE.md (Architecture/Conventions/Versioning) e README.md (camada SaaS), apontados como
-    desatualizados na 3.0.0.
-  - TODO(deploy): destino de produção não definido.
-  - Nota de Migração: itens de não conformidade nos PRs #28–#36.
+Follow-up TODOs:
+  - TODO(deploy): destino de produção não definido; dele depende o endereço da API no pacote da extensão.
+  - Vindos da 3.0.0, não revisados nesta emenda: CLAUDE.md (Architecture/Conventions/Versioning) e
+    README.md (camada SaaS), apontados como desatualizados; Nota de Migração (PRs #28–#36).
 -->
 
 # LinkedinBot Constitution
@@ -40,7 +44,12 @@ e se candidata — automaticamente pelo Easy Apply ou de forma assistida em site
 CloudWorker que roda o bot na nuvem por usuário. Os hosts locais (`Console`, `Worker`) continuam
 existindo e funcionando sem o SaaS.
 
-Componentes: **apenas backend** (.NET), na raiz do repositório. Não há frontend nem app mobile.
+Componentes:
+
+- **Backend** (.NET), na raiz do repositório: bot local e SaaS.
+- **Extensão do Chrome** (TypeScript, Manifest V3), em `extension/`: cliente da API do SaaS.
+
+Não há frontend web nem app mobile.
 
 ---
 
@@ -52,6 +61,7 @@ Para implementação de novas entidades e funcionalidades, as seguintes skills *
 |---|---|---|
 | **dotnet-architecture** | Criar/modificar entidades, services, repositories, DTOs, migrations, DI no backend | `/dotnet-architecture` |
 | **dotnet-auth** | Criar/alterar autenticação de usuários (JWT Bearer, cadastro, login, `me`, hash de senha, roles) na API | `/dotnet-auth` |
+| **react-architecture** | Criar tipos, services, contexts e hooks da extensão, quando a interface usar React. Onde a skill divergir do Princípio VI (ex.: onde guardar o token), vale o princípio | `/react-architecture` |
 
 **NÃO** reimplemente esses padrões manualmente — siga as skills.
 
@@ -77,14 +87,16 @@ TODO(deploy): o destino de produção ainda não foi definido. Quando for, adici
   Mudança de arquitetura, seções de configuração, lifetimes de DI ou comandos de build DEVE atualizar
   o `CLAUDE.md` no mesmo commit (drift de documentação é defeito).
 - **`dotnet build`** DEVE passar sem novos warnings antes de qualquer mudança ser considerada pronta.
+  Mudança em `extension/` DEVE também passar na verificação de tipos, nos testes e no build da extensão.
 - Cada agente só altera as pastas sob sua responsabilidade (seção **Responsabilidades dos Agentes**).
 
 ---
 
 ## Estrutura do Repositório
 
-O projeto tem um único componente (**backend**), que fica na **raiz** do repositório.
-**NÃO** criar pastas `backend/`, `frontend/` ou `mobile/` sem emendar esta constitution.
+O projeto tem dois componentes: o **backend**, na **raiz** do repositório, e a **extensão do Chrome**, em
+`extension/`. Todo o código da extensão fica nessa pasta, fora do `LinkedinBot.sln`.
+**NÃO** criar outros componentes nem pastas `backend/`, `frontend/` ou `mobile/` sem emendar esta constitution.
 
 ```text
 /
@@ -105,6 +117,7 @@ O projeto tem um único componente (**backend**), que fica na **raiz** do reposi
 ├── LinkedinBot.CloudWorker/      # host Hangfire do SaaS
 ├── LinkedinBot.Tests/            # testes unitários do SaaS (qa-developer)
 ├── LinkedinBot.ApiTests/         # testes de API do SaaS (qa-developer)
+├── extension/                    # extensão do Chrome, TypeScript + Manifest V3 (react-developer)
 ├── docs/                         # documentação (analyst)
 ├── specs/                        # especificações Spec Kit
 ├── Dockerfile                    # único, parametrizado por ARG PROJECT
@@ -124,12 +137,14 @@ escopo DEVE declarar que ela está fora do escopo, indicar o agente responsável
 | `analyst` | Documentação, README, diagramas Mermaid; especificações e análise de requisitos | `docs/`, `README.md`, `specs/` |
 | `dotnet-developer` | Backend .NET: Clean Architecture, EF Core, migrations, validação, autenticação JWT (`dotnet-auth`), isolamento de dados por usuário, automação Playwright, configuração (classes `IOptions`) | `LinkedinBot.*/` (exceto projetos de teste) |
 | `qa-developer` | Testes unitários (`LinkedinBot.Tests`) e testes de API (`LinkedinBot.ApiTests`) — só testes | `LinkedinBot.Tests/`, `LinkedinBot.ApiTests/` |
+| `react-developer` | Extensão do Chrome: manifest, interface, login, chamadas à API, build local e testes | `extension/` |
 | `devops-engineer` | Infraestrutura: Dockerfile, ambientes .NET (`dotnet-env`: `appsettings.{Ambiente}.json`, `docker-compose`, `.env`), deploy em produção (TODO(deploy)), pipelines | `deploy/`, `.github/workflows/`, `Dockerfile`, `docker-compose*.yml`, `appsettings.*.json`, `.env.example`, `.env.prod.example` |
 
 ### Regras de colaboração
 
 - **Fluxo de uma funcionalidade**: `analyst` (especificação) → `dotnet-developer` → `qa-developer`
-  (testes, quando a mudança tocar o SaaS) → `devops-engineer` (deploy).
+  (testes, quando a mudança tocar o SaaS) → `react-developer` (quando tocar a extensão) →
+  `devops-engineer` (pipelines e deploy).
 - Ajustes de aplicação exigidos pelo deploy (endpoint `/health`, forwarded headers, variáveis de
   ambiente) são feitos pelo `dotnet-developer`, a pedido do `devops-engineer`.
 
@@ -377,6 +392,76 @@ a skill `dotnet-multi-tenant`, banco por tenant, `X-Tenant-Id` nem claim `tenant
 
 ---
 
+## Extensão do Chrome (`extension/`)
+
+Responsável: `react-developer` (código e testes); empacotamento automático: `devops-engineer`.
+
+A extensão ajuda o usuário a se candidatar, no próprio navegador, às vagas que o bot na nuvem deixou como
+`ManualPending`. Ela é um cliente da API do SaaS, sem regras de negócio próprias.
+
+### Stack da Extensão
+
+| Tecnologia | Versão | Finalidade |
+|---|---|---|
+| Chrome Extensions | Manifest V3 | Plataforma (Google Chrome para computador) |
+| TypeScript | 5.x, `strict` | Única linguagem do código da extensão |
+| npm | — | Dependências, com `package-lock.json` versionado e instalação por `npm ci` |
+
+- Se a interface usar uma biblioteca, ela DEVE ser **React**, para seguir as skills do projeto.
+- O empacotador e a ferramenta de testes são escolhidos no plano da funcionalidade que criar a extensão.
+
+### Princípio VI — Extensão com Privilégio Mínimo (INEGOCIÁVEL)
+
+- **Isolamento**: a extensão só conversa com o backend pela API HTTP. Ela NÃO acessa banco nem projetos
+  .NET, e nenhum projeto .NET depende dela. O bot local funciona sem a extensão.
+- **Regras de negócio** (compatibilidade, fluxo de status, respostas da IA) ficam na API, nunca na extensão.
+- **Permissões**: o manifest DEVE pedir só o que a entrega atual usa. Toda permissão ou host novo DEVE ser
+  justificado no `plan.md`. `<all_urls>` ou equivalente NÃO é permitido sem emenda.
+- **Código**: tudo o que executa DEVE estar no pacote. Código remoto e `eval` são proibidos.
+- **Token**: guardado em `chrome.storage` local ou de sessão, inacessível a content scripts. NUNCA em
+  `chrome.storage.sync`, `localStorage`, cookies ou URLs, e enviado somente à API do LinkedinBot.
+- **Senha**: NUNCA é guardada; só existe durante a tentativa de login.
+- **Logs**: senha, token, conteúdo do currículo e respostas de formulário NUNCA são registrados.
+- **Conexão**: HTTPS obrigatório com a API; HTTP só com `localhost`/`127.0.0.1` em desenvolvimento.
+- **Candidaturas NUNCA são enviadas pela extensão**: ela preenche, o humano revisa e envia.
+
+**Por quê**: a extensão roda no navegador pessoal do usuário, ao lado das suas outras contas. Uma permissão
+ou um vazamento ali atinge mais do que o LinkedinBot.
+
+### Convenções da Extensão
+
+| Elemento | Convenção | Exemplo |
+|---|---|---|
+| Classes, tipos e interfaces | PascalCase, sem prefixo `I` | `AuthResult`, `AuthService` |
+| Funções e variáveis | camelCase, sem sufixo `Async` | `login()`, `expiresAt` |
+| Constantes | UPPER_CASE | `REQUEST_TIMEOUT_MS` |
+| Textos ao usuário | pt-BR | `Entrar` |
+
+- `any` é proibido; dado vindo da API ou do armazenamento DEVE ser validado antes do uso.
+- O endereço da API é definido no build. O pacote NÃO contém segredos; configuração local fica fora do Git e
+  é espelhada num arquivo `.example`.
+- `node_modules/` e a saída do build NÃO são versionados.
+- A versão da extensão é a do GitVersion, a mesma do sistema.
+
+### Testes da Extensão
+
+- Testes automatizados são **obrigatórios** para autenticação, armazenamento do token, chamadas à API e
+  tratamento de erros. Eles ficam em `extension/` e NÃO acessam a rede nem contas reais.
+- São escritos pelo `react-developer`, porque o `qa-developer` só tem skills de teste .NET. Uma mudança na
+  API feita para a extensão continua com testes do `qa-developer`.
+- Mudança no manifest ou na interface DEVE ser exercitada com a extensão carregada no Chrome antes do merge.
+
+### Checklist da Extensão
+
+- [ ] Permissões e hosts do manifest são os mínimos e estão justificados no plano
+- [ ] Nenhum código remoto; token e senha seguem o Princípio VI e não aparecem em logs
+- [ ] Nenhuma regra de negócio foi duplicada da API
+- [ ] Tipos, testes e build passam a partir de `npm ci`
+- [ ] Extensão exercitada no Chrome
+- [ ] `CLAUDE.md` atualizado se comandos, configuração ou estrutura mudaram
+
+---
+
 ## Nota de Migração (obrigatória para emenda MAJOR)
 
 O bot local (Console/Worker, PR #26) já está em conformidade. A camada SaaS em revisão nos PRs
@@ -415,4 +500,4 @@ O bot local (Console/Worker, PR #26) já está em conformidade. A camada SaaS em
   princípios; desvios precisam de justificativa explícita na tabela Complexity Tracking do `plan.md`.
   Desvio não documentado é defeito bloqueante.
 
-**Version**: 3.0.2 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-17
+**Version**: 3.1.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-29

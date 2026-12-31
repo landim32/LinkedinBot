@@ -5,6 +5,8 @@
 **/.vs/
 **/.vscode/
 **/node_modules/
+# Chrome extension: not part of the backend images
+extension/
 *.user
 *.suo
 .git

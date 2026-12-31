@@ -8,9 +8,11 @@ A constitution do projeto está em [`.specify/memory/constitution.md`](.specify/
 e é **inegociável**: leia-a antes de planejar ou implementar qualquer mudança e siga suas regras de
 stack, convenções, estrutura de pastas e responsabilidades dos agentes.
 
-- Componentes: backend (.NET) na raiz — bot local (`Console`, `Worker`) + camada SaaS (`Api`, `CloudWorker`)
+- Componentes: backend (.NET) na raiz — bot local (`Console`, `Worker`) + camada SaaS (`Api`, `CloudWorker`);
+  extensão do Chrome (TypeScript, Manifest V3) em `extension/` (issue #15: login; ver "Chrome extension")
 - Agentes: `dotnet-developer` → projetos `LinkedinBot.*`; `qa-developer` → `LinkedinBot.Tests`/`LinkedinBot.ApiTests`;
-  `analyst` → `docs/`, `README.md`, `specs/`; `devops-engineer` → Dockerfile, compose, workflows, `appsettings.*.json`
+  `analyst` → `docs/`, `README.md`, `specs/`; `devops-engineer` → Dockerfile, compose, workflows, `appsettings.*.json`;
+  `react-developer` → `extension/` (código e testes)
 - Alterações na constitution só via `/speckit.constitution` (ou `/generate-constitution`).
 - Commits com prefixo `fix:` por padrão (GitVersion); outro prefixo (`feat:`, `major:`...) só quando o
   usuário pedir.
@@ -163,6 +165,25 @@ dotnet test LinkedinBot.Tests                   # unit tests
 dotnet run --project LinkedinBot.Api --no-launch-profile --urls http://localhost:5000  # in another terminal
 dotnet test LinkedinBot.ApiTests                # API tests (ApiBaseUrl, default http://localhost:5000; the API needs Postgres)
 ```
+
+## Chrome extension (`extension/`)
+
+MV3 extension (issue #15): a React popup that signs in to the SaaS API. Its own npm project, outside `LinkedinBot.sln` and the backend Docker images. Constitution: "Princípio VI".
+
+```bash
+cd extension
+npm ci
+npm run check         # lint, typecheck (tsc) and Vitest (no network)
+npm run build         # dist/, load it unpacked in chrome://extensions
+npm run package:dev   # artifacts/*.zip; "npm run package" needs EXTENSION_API_URL (https) and EXTENSION_VERSION
+```
+
+Layout: `build/` (config validation, manifest, zip), `src/` (`types/`, `services/`, `contexts/`, `hooks/`, `components/`; all UI text in `messages.ts`), `tests/`.
+
+- **No CORS in the API:** the manifest's host permission lets extension pages call it. Content scripts do not have that privilege, so API calls stay in extension pages.
+- **Token:** only `services/sessionStore.ts` uses `chrome.storage`; `save()` calls `setAccessLevel(TRUSTED_CONTEXTS)` before writing and writes nothing if it fails (hence `minimum_chrome_version` 140).
+- **Destination:** the CSP `connect-src` holds only the API origin, fixed at build time; `fetch` uses `redirect: 'error'` and `credentials: 'omit'`.
+- **Release:** the `extension-package` job of `create-release.yml` is skipped with a warning while the repository variable `EXTENSION_API_URL` is empty (no production address yet).
 
 ## Versioning
 

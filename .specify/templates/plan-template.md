@@ -31,7 +31,7 @@
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-Derived from `.specify/memory/constitution.md` v3.0.2. Mark each gate PASS / FAIL / N/A with a
+Derived from `.specify/memory/constitution.md` v3.1.0. Mark each gate PASS / FAIL / N/A with a
 one-line justification. Any FAIL must be recorded in Complexity Tracking below or the plan is blocked.
 
 - [ ] **I. Camadas** — Todo arquivo novo/alterado está na camada dona da responsabilidade, sem
@@ -48,13 +48,18 @@ one-line justification. Any FAIL must be recorded in Complexity Tracking below o
       Candidaturas externas continuam sem envio automático?
 - [ ] **V. Observabilidade** — Níveis Serilog corretos e nenhum segredo, token, cookie ou currículo
       em log?
-- [ ] **Skills** — `dotnet-architecture` para entidades novas; `dotnet-auth` para autenticação?
+- [ ] **VI. Extensão** — Mudança em `extension/` usa só a API HTTP, com permissões mínimas justificadas,
+      sem código remoto, sem regra de negócio duplicada, com token e senha protegidos e sem enviar
+      candidaturas?
+- [ ] **Skills** — `dotnet-architecture` para entidades novas; `dotnet-auth` para autenticação;
+      `react-architecture` se a interface da extensão usar React?
 - [ ] **Isolamento e erros** — Toda entidade de usuário tem `user_id` + filtro global e o usuário vem
       só da claim/contexto do job? Erros de negócio via `AppException`, e 500 genérico sem `ex.Message`?
 - [ ] **Banco** — Tabelas/colunas novas em snake_case, PK bigint `{entidade}_id`, sem Cascade, e
       migration para todo provider EF afetado?
 - [ ] **Testes** — Mudança no SaaS tem testes do `qa-developer` (`LinkedinBot.Tests` /
       `LinkedinBot.ApiTests`)? Mudança no bot local foi exercitada numa execução real do host?
+      Mudança na extensão tem testes em `extension/` e foi exercitada no Chrome?
 - [ ] **Docs** — `CLAUDE.md` atualizado se arquitetura, configuração, DI ou comandos mudaram?
 
 ## Project Structure
